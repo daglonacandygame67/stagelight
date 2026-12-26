@@ -11,7 +11,9 @@ const sound = new Sound();
 
 // ---------- settings ----------
 const SKEY = 'stagelight.settings';
-const settings = Object.assign({ speed: 10, offset: 0, sfx: true, dim: false, previews: true, zoom: 1.3 }, JSON.parse(localStorage.getItem(SKEY) || '{}'));
+const settings = Object.assign({ speed: 10, offset: 0, sfx: true, dim: false, previews: true, zoom: 1 }, JSON.parse(localStorage.getItem(SKEY) || '{}'));
+// v2 framing matches the real game at 100%; old saved zoom values were relative to the old framing
+if (!settings.frame2) { settings.zoom = 1; settings.frame2 = true; localStorage.setItem(SKEY, JSON.stringify(settings)); }
 const saveSettings = () => localStorage.setItem(SKEY, JSON.stringify(settings));
 function syncSettingsUI() {
   $('spd').value = $('s-spd').value = settings.speed;

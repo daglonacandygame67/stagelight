@@ -50,7 +50,7 @@ export class Game {
     this.sound = sound;
     this.opts = opts;
     this.auto = !!opts.auto;
-    this.zoom = opts.zoom || 1.3;
+    this.zoom = opts.zoom || 1;
     this.preempt = preemptTime(opts.speed);
     this.offset = (opts.offset || 0) / 1000;
     this.pointers = new Map();
@@ -83,14 +83,14 @@ export class Game {
     this.W = W; this.H = H;
     this.cx = W / 2;
     // vanishing point (travel 0) and judgement line (travel 1)
-    // zoom scales the stage around the judgement line (1 = stock Sekai framing)
+    // framing measured from iPad gameplay: vanishing point 17% down, judgement line 72% down,
+    // stage about as wide at the line as it is deep. zoom scales it around the judgement line.
     const z = this.zoom;
-    this.yJ = H * (0.67 + 0.1 * (z - 1));
-    const base = H * 0.495;
+    this.yJ = H * 0.72;
+    const base = H * 0.55;
     const depth = base * z;
     this.yV = this.yJ - depth;
-    // half stage width at the judgement line: Sekai ratio, but fill wide screens like the real game
-    const halfW = Math.min(W * 0.49, z * Math.min(W * 0.4, Math.max(base * 0.836, W * 0.36)));
+    const halfW = Math.min(W * 0.5, z * Math.min(W * 0.45, base * 1.0));
     this.lu = halfW / 6;               // px per lane unit at the judgement line
     this.unit = this.lu;               // used for effect sizes
     this.depth = depth;
@@ -139,7 +139,8 @@ export class Game {
         if (this.paused || this.auto) return;
         const [x, y] = pos(e);
         const t = this.now();
-        const p = { x, y, lx: this.laneFromScreen(x, y), px: x, py: y, pt: e.timeStamp, travel: 0 };
+        const lx = this.laneFromScreen(x, y);
+        const p = { x, y, lx, downLx: lx, downT: t, hist: [[e.timeStamp, x, y]], travel: 0, flicks: 0 };
         this.pointers.set(e.pointerId, p);
         try { cv.setPointerCapture(e.pointerId); } catch { }
         this.onDown(p, t);
@@ -148,24 +149,31 @@ export class Game {
         const p = this.pointers.get(e.pointerId);
         if (!p) return;
         e.preventDefault();
-        const [x, y] = pos(e);
         const t = this.now();
-        p.x = x; p.y = y; p.lx = this.laneFromScreen(x, y);
-        // Sekai flicks are speed based: about two lane widths per second is enough.
-        const dt = Math.max(1, e.timeStamp - p.pt) / 1000;
-        const dist = Math.hypot(x - p.px, y - p.py);
-        p.travel += dist;
-        if (dist / dt >= this.lu * 2.2 * 2 && p.travel >= 6) {
-          if (this.onFlick(p, t)) p.travel = 0;
+        const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+        for (const ce of (evs.length ? evs : [e])) {
+          const [x, y] = pos(ce);
+          const last = p.hist[p.hist.length - 1];
+          p.travel += Math.hypot(x - last[1], y - last[2]);
+          p.hist.push([ce.timeStamp || e.timeStamp, x, y]);
+          p.x = x; p.y = y;
         }
-        p.px = x; p.py = y; p.pt = e.timeStamp;
+        p.lx = this.laneFromScreen(p.x, p.y);
+        this.checkFlick(p, t);
       },
       up: e => {
         const p = this.pointers.get(e.pointerId);
         if (!p) return;
         e.preventDefault();
         this.pointers.delete(e.pointerId);
-        if (!this.paused) this.onUp(p, this.now());
+        if (this.paused) return;
+        const t = this.now();
+        // a flick often ends with the finger leaving the glass mid-swipe
+        const [x, y] = pos(e);
+        const last = p.hist[p.hist.length - 1];
+        if (x !== last[1] || y !== last[2]) { p.travel += Math.hypot(x - last[1], y - last[2]); p.hist.push([e.timeStamp, x, y]); }
+        this.checkFlick(p, t, true);
+        this.onUp(p, t);
       },
       block: e => e.preventDefault(),
     };
@@ -188,9 +196,10 @@ export class Game {
     cv.removeEventListener('contextmenu', h.block);
   }
 
-  inRange(n, lx) { return Math.abs(lx - n.lane) <= n.size + 0.5; }
+  // touch hitboxes are generous like the real game: the note plus about a lane either side
+  inRange(n, lx) { return Math.abs(lx - n.lane) <= n.size + 1; }
   touching(lane, size) {
-    for (const p of this.pointers.values()) if (Math.abs(p.lx - lane) <= size + 0.5) return true;
+    for (const p of this.pointers.values()) if (Math.abs(p.lx - lane) <= size + 1) return true;
     return false;
   }
   windows(n) {
@@ -224,11 +233,28 @@ export class Game {
     const n = this.pick(t, n => n.type === 'tap', p.lx);
     if (n) this.judge(n, this.grade(t - n.t, n), t - n.t);
   }
+  // Flicks are speed based: measure the swipe over the last ~60 ms, not one jittery event.
+  checkFlick(p, t, lifting = false) {
+    const h = p.hist, now = h[h.length - 1][0];
+    while (h.length > 2 && now - h[0][0] > 60) h.shift();
+    const span = Math.max(8, now - h[0][0]) / 1000;
+    const dist = Math.hypot(h[h.length - 1][1] - h[0][1], h[h.length - 1][2] - h[0][2]);
+    const fast = dist / span >= Math.max(200, this.lu * 2.5);
+    const far = p.travel >= Math.max(8, this.lu * 0.18);
+    if (fast && far && this.onFlick(p, t)) { p.travel = 0; p.flicks++; }
+    else if (lifting && !p.flicks && p.travel >= Math.max(14, this.lu * 0.3) && t - p.downT < 0.25) this.onFlick(p, t);
+  }
   onFlick(p, t) {
-    const n = this.pick(t, n => n.flick, p.lx);
+    const ok = n => n.flick;
+    // the swipe may have drifted off the note, so accept where the finger landed too
+    let n = this.pick(t, ok, p.lx) || this.pick(t, ok, p.downLx);
+    // a flick that starts with the touch counts from the moment the finger landed
+    const tt = t - p.downT < 0.2 ? p.downT : t;
+    if (!n && tt !== t) n = this.pick(tt, ok, p.downLx);
     if (!n) return false;
-    if (n.type === 'trace') this.judge(n, Math.abs(t - n.t) <= f(7.5) ? 'perfect' : 'great', 0);
-    else this.judge(n, this.grade(t - n.t, n) || 'bad', t - n.t);
+    const dt = Math.abs(tt - n.t) < Math.abs(t - n.t) ? tt - n.t : t - n.t;
+    if (n.type === 'trace') this.judge(n, Math.abs(dt) <= f(7.5) ? 'perfect' : 'great', 0);
+    else this.judge(n, this.grade(dt, n) || 'bad', dt);
     return true;
   }
   onUp(p, t) {
@@ -381,14 +407,23 @@ export class Game {
     g.stroke();
     // judgement strip: dark band with bright rails and cells
     const a = 1 - NOTE_H, b = 1 + NOTE_H;
-    g.fillStyle = 'rgba(12,8,40,0.65)';
+    const jg = g.createLinearGradient(0, this.yAt(a), 0, this.yAt(b));
+    jg.addColorStop(0, 'rgba(255,200,245,0.10)');
+    jg.addColorStop(0.5, 'rgba(255,220,250,0.30)');
+    jg.addColorStop(1, 'rgba(255,200,245,0.10)');
+    g.fillStyle = jg;
     this.quad(-6, 6, a, b); g.fill();
-    g.strokeStyle = 'rgba(255,190,240,0.95)';
+    g.save();
+    g.shadowColor = 'rgba(255,150,230,0.95)'; g.shadowBlur = 14;
+    g.strokeStyle = 'rgba(255,235,252,0.95)';
     g.lineWidth = 2;
     g.beginPath();
     g.moveTo(this.xAt(-6, a), this.yAt(a)); g.lineTo(this.xAt(6, a), this.yAt(a));
     g.moveTo(this.xAt(-6, b), this.yAt(b)); g.lineTo(this.xAt(6, b), this.yAt(b));
     g.stroke();
+    g.lineWidth = 3;
+    g.beginPath(); g.moveTo(this.xAt(-6, 1), this.yJ); g.lineTo(this.xAt(6, 1), this.yJ); g.stroke();
+    g.restore();
     g.strokeStyle = 'rgba(255,190,240,0.45)';
     g.lineWidth = 1;
     g.beginPath();
@@ -426,14 +461,14 @@ export class Game {
       g.globalCompositeOperation = 'source-over';
       const yTop = L[L.length - 1], yBot = L[1];
       const bg = g.createLinearGradient(0, yTop, 0, yBot);
-      bg.addColorStop(0, `rgba(${rgb},${0.42 * al})`);
-      bg.addColorStop(1, `rgba(${rgb},${(h.held ? 0.88 : 0.72) * al})`);
+      bg.addColorStop(0, `rgba(${rgb},${0.62 * al})`);
+      bg.addColorStop(1, `rgba(${rgb},${(h.held ? 0.95 : 0.85) * al})`);
       g.fillStyle = bg;
       path(); g.fill();
       // additive sheen in the middle
       if (!h.guide) {
         g.globalCompositeOperation = 'lighter';
-        g.fillStyle = `rgba(255,255,255,${h.held ? 0.32 : 0.2})`;
+        g.fillStyle = `rgba(255,255,255,${h.held ? 0.38 : 0.24})`;
         g.beginPath();
         for (let i = 0; i < L.length; i += 2) {
           const xm = (L[i] + R[i]) / 2, hw = (R[i] - L[i]) * 0.22;
@@ -448,8 +483,8 @@ export class Game {
       g.globalCompositeOperation = 'source-over';
       // bright side rails so the hold's shape reads clearly
       if (!h.guide) {
-        g.strokeStyle = `rgba(255,255,255,${0.85 * al})`;
-        g.lineWidth = Math.max(2, this.lu * 0.07);
+        g.strokeStyle = `rgba(255,255,255,${0.6 * al})`;
+        g.lineWidth = Math.max(1.5, this.lu * 0.04);
         g.shadowColor = `rgba(${rgb},0.9)`; g.shadowBlur = 8;
         for (const side of [L, R]) {
           g.beginPath(); g.moveTo(side[0], side[1]);
@@ -642,7 +677,7 @@ export class Game {
     const keep = [];
     for (const e of this.effects) {
       const age = (now - e.at) / 1000;
-      const life = e.kind === 'spark' ? 0.35 : e.small ? 0.25 : 0.42;
+      const life = e.kind === 'spark' ? 0.35 : e.small ? 0.25 : 0.5;
       if (age > life) continue;
       keep.push(e);
       const k = age / life, inv = 1 - k;
@@ -657,13 +692,13 @@ export class Game {
       const l0 = e.lane - e.size, l1 = e.lane + e.size;
       if (!e.small) {
         // light column rising up the lane
-        const top = 1 - (0.55 + 0.1 * k);
+        const top = 1 - (0.75 + 0.1 * k);
         const lg = g.createLinearGradient(0, this.yJ, 0, this.yAt(top));
-        lg.addColorStop(0, `rgba(${rgb},${0.6 * inv})`);
-        lg.addColorStop(0.5, `rgba(${rgb},${0.22 * inv})`);
+        lg.addColorStop(0, `rgba(${rgb},${0.75 * inv})`);
+        lg.addColorStop(0.5, `rgba(${rgb},${0.3 * inv})`);
         lg.addColorStop(1, `rgba(${rgb},0)`);
         g.fillStyle = lg;
-        const shrink = e.size * 0.15 * k;
+        const shrink = e.size * 0.1 * k - 0.15;
         this.quad(l0 + shrink, l1 - shrink, top, 1);
         g.fill();
       }
@@ -676,6 +711,19 @@ export class Game {
       g.beginPath();
       g.moveTo(x, y - ry); g.lineTo(x + rx, y); g.lineTo(x, y + ry); g.lineTo(x - rx, y); g.closePath();
       g.fill(); g.stroke();
+      // big diamond outline that grows out from the hit (Sekai-style)
+      if (!e.small) {
+        const big = 0.5 + k * 0.7;
+        const brx = (this.lu * (1.6 + e.size * 0.6)) * big, bry = this.depth * 0.26 * big;
+        g.strokeStyle = `rgba(${rgb},${0.9 * inv})`;
+        g.lineWidth = 3 * inv + 1;
+        g.beginPath();
+        g.moveTo(x, y - bry); g.lineTo(x + brx, y); g.lineTo(x, y + bry); g.lineTo(x - brx, y); g.closePath();
+        g.stroke();
+        g.strokeStyle = `rgba(255,255,255,${0.7 * inv})`;
+        g.lineWidth = 1.2;
+        g.stroke();
+      }
       // core burst
       const rg = g.createRadialGradient(x, y, 0, x, y, rx * 0.8);
       rg.addColorStop(0, `rgba(255,255,255,${0.75 * inv})`);

@@ -50,16 +50,50 @@ export class Sound {
       return buf;
     };
     const rnd = () => Math.random() * 2 - 1;
-    this.buf = {
-      tap: make(0.07, (t, p) => (Math.sin(2 * Math.PI * 1650 * t) * 0.7 + rnd() * 0.35 * Math.exp(-t * 160)) * Math.exp(-t * 55)),
-      crit: make(0.12, (t) => (Math.sin(2 * Math.PI * 1650 * t) * 0.5 + Math.sin(2 * Math.PI * 2480 * t) * 0.45 + rnd() * 0.3 * Math.exp(-t * 120)) * Math.exp(-t * 32)),
-      flick: make(0.13, (t, p) => {
-        const f = 900 + 2600 * p;
-        return (Math.sin(2 * Math.PI * f * t) * 0.45 + rnd() * 0.45) * Math.sin(Math.PI * Math.min(1, p * 4)) * Math.exp(-t * 26);
-      }),
-      tick: make(0.05, (t) => Math.sin(2 * Math.PI * 2100 * t) * 0.35 * Math.exp(-t * 80)),
-      trace: make(0.04, (t) => Math.sin(2 * Math.PI * 2900 * t) * 0.25 * Math.exp(-t * 110)),
+    // tiny biquad band-pass so the noise sounds like a drum hit, not static
+    const bp = (freq, q) => {
+      const w = 2 * Math.PI * freq / sr, al = Math.sin(w) / (2 * q), a0 = 1 + al;
+      const b0 = al / a0, b2 = -al / a0, a1 = -2 * Math.cos(w) / a0, a2 = (1 - al) / a0;
+      let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+      return x => { const y = b0 * x + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; return y; };
     };
+    // clap/snap: three quick noise bursts, then a short tail, plus a tight pitched click for the "tick"
+    const clap = () => {
+      const f1 = bp(2300, 1.1), f2 = bp(5200, 0.9);
+      return (t) => {
+        const bursts = t < 0.018 ? Math.exp(-((t % 0.006) * 900)) : Math.exp(-(t - 0.018) * 70);
+        const n = rnd();
+        const click = Math.sin(2 * Math.PI * (1900 - 9000 * Math.min(t, 0.012)) * t) * Math.exp(-t * 260);
+        return (f1(n) * 1.6 + f2(n) * 0.9) * bursts + click * 0.55;
+      };
+    };
+    const tapFn = clap();
+    const critTap = clap();
+    const sw = bp(1500, 0.8);
+    const tk = bp(3600, 2.5), tr = bp(4400, 2.5);
+    const bell = t => (Math.sin(2 * Math.PI * 2637 * t) * 0.5 + Math.sin(2 * Math.PI * 3951 * t) * 0.35 + Math.sin(2 * Math.PI * 5274 * t) * 0.18) * Math.exp(-t * 14);
+    this.buf = {
+      tap: make(0.11, t => tapFn(t) * 0.9),
+      crit: make(0.32, t => critTap(t) * 0.75 + bell(t) * 0.42),
+      flick: make(0.16, (t, p) => {
+        // swoosh: band sweeps upward while the noise swells and fades
+        const f = 1200 + 5200 * p;
+        const w = 2 * Math.PI * f / sr;
+        sw.k = (sw.k || 0) + w;
+        const env = Math.sin(Math.PI * Math.min(1, p * 2.2)) * Math.exp(-t * 9);
+        const click = Math.sin(2 * Math.PI * 2100 * t) * Math.exp(-t * 200);
+        return sw(rnd()) * 1.9 * env + Math.sin(sw.k) * 0.18 * env + click * 0.5;
+      }),
+      tick: make(0.045, t => (tk(rnd()) * 1.2 + Math.sin(2 * Math.PI * 2600 * t) * 0.3) * Math.exp(-t * 110)),
+      trace: make(0.035, t => (tr(rnd()) * 0.8 + Math.sin(2 * Math.PI * 3300 * t) * 0.18) * Math.exp(-t * 140)),
+    };
+    // normalise every sound to the same peak so none of them pops out
+    for (const [k, b] of Object.entries(this.buf)) {
+      const d = b.getChannelData(0); let m = 0;
+      for (let i = 0; i < d.length; i++) m = Math.max(m, Math.abs(d[i]));
+      const target = { tap: 0.8, crit: 0.85, flick: 0.75, tick: 0.45, trace: 0.35 }[k];
+      if (m > 0) for (let i = 0; i < d.length; i++) d[i] *= target / m;
+    }
   }
 
   play(name) {
