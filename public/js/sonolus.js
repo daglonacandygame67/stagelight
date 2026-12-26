@@ -65,9 +65,14 @@ export async function fetchBytes(url) {
 export class SonolusServer {
   constructor(base) { this.base = base; }
   async info() { return (await fetchRaw(this.base + '/sonolus/info')).json(); }
-  async levels(page = 0, keywords = '') {
+  async levelInfo() { return (await fetchRaw(this.base + '/sonolus/levels/info?localization=en')).json(); }
+  async levels(page = 0, keywords = '', extra = null) {
     const q = new URLSearchParams({ page: String(page), localization: 'en' });
-    if (keywords) { q.set('type', 'quick'); q.set('keywords', keywords); }
+    if (extra) {
+      q.set('type', 'advanced');
+      for (const [k, v] of Object.entries(extra)) q.set(k, v);
+      if (keywords) q.set('keywords', keywords);
+    } else if (keywords) { q.set('type', 'quick'); q.set('keywords', keywords); }
     return (await fetchRaw(this.base + '/sonolus/levels/list?' + q)).json();
   }
   async level(name) {

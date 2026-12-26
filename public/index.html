@@ -53,6 +53,13 @@
     <div class="bar-title"><b id="srv-title">Server</b><small id="srv-addr"></small></div>
     <form id="search" class="search"><input id="q" type="search" placeholder="Search songs, artists, charters"><button class="btn">Search</button></form>
   </header>
+  <div id="filters" class="filters hidden">
+    <button class="chip on" data-f="rec">★ Recommended</button>
+    <button class="chip" data-f="trend">Trending</button>
+    <button class="chip" data-f="liked">Most liked</button>
+    <button class="chip" data-f="new">Newest</button>
+    <button class="chip" data-f="all">Everything</button>
+  </div>
   <p id="srv-desc" class="srv-desc"></p>
   <div id="grid" class="grid"></div>
   <div class="pager">
@@ -90,6 +97,7 @@
 <!-- GAME -->
 <section id="game" class="screen">
   <div id="game-bg"></div>
+  <div id="game-jacket"></div>
   <canvas id="cv"></canvas>
   <button id="pause" class="pausebtn" aria-label="Pause"><i></i><i></i></button>
   <div id="g-title" class="g-title"></div>
@@ -119,9 +127,10 @@
       <div class="j perfect"><span>PERFECT</span><b id="r-p"></b></div>
       <div class="j great"><span>GREAT</span><b id="r-gr"></b></div>
       <div class="j good"><span>GOOD</span><b id="r-go"></b></div>
+      <div class="j bad"><span>BAD</span><b id="r-b"></b></div>
       <div class="j miss"><span>MISS</span><b id="r-m"></b></div>
       <div class="j combo"><span>MAX COMBO</span><b id="r-c"></b></div>
-      <div class="j el"><span>EARLY / LATE</span><b id="r-el"></b></div>
+      <div class="j el"><span>FAST / SLOW</span><b id="r-el"></b></div>
     </div>
     <div class="r-actions">
       <button id="r-retry" class="btn big primary">Retry</button>

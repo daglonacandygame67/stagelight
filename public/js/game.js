@@ -1,16 +1,45 @@
-// The play field: 12-lane perspective stage, touch judging, effects and HUD.
+// The play field: Sekai-style 12-lane perspective stage, touch judging, effects and HUD.
+// Geometry, approach curve, note speed and judgment windows follow the open-source
+// Next SEKAI Sonolus engine; all drawing is original.
 import { holdAt } from './chart.js';
 import { Clock } from './sound.js';
 
 const COL = {
-  tap: ['#7ee8ff', '#19b8f0'],
-  crit: ['#fff1a0', '#ffb81f'],
-  flick: ['#ff9ec0', '#ff3f7f'],
-  slide: ['#9dffc8', '#21d97f'],
-  damage: ['#c9a8ff', '#6c3bd6'],
+  tap: ['#d9fbff', '#38d6ff', '#0f8fd8'],
+  crit: ['#fffbe0', '#ffd84a', '#f59a00'],
+  flick: ['#ffe3ef', '#ff5e9a', '#d61f62'],
+  slide: ['#e6fff3', '#3df5a6', '#0bb36c'],
+  damage: ['#efe2ff', '#9a6cff', '#5427c2'],
 };
-const JUDGE_COL = { perfect: '#ffe36e', great: '#ff7fd0', good: '#7fd6ff', miss: '#b8c0d0' };
-const GREAT = 0.085, GOOD = 0.11;
+const RGB = { tap: '90,215,255', crit: '255,214,80', flick: '255,100,160', slide: '80,245,170', damage: '160,110,255' };
+const JUDGE_STYLE = {
+  perfect: ['#fff6c8', '#ff9ed8', '#a58bff'],
+  great: ['#ffe0f4', '#ff6fc3'],
+  good: ['#e0f6ff', '#53c3ff'],
+  bad: ['#e8e0ff', '#8a78d8'],
+  miss: ['#f0f0f0', '#9aa2b4'],
+};
+
+// ---- Sekai timing (frames at 60 fps -> seconds) ----
+const f = n => n / 60;
+const WIN = {
+  tap: [f(2.5), f(5), f(6.5), f(7.5)],
+  tapCrit: [f(3.3), f(4.5), f(6.5), f(7.5)],
+  flick: [f(2.5), f(7), f(7.5), f(8)],
+  flickCrit: [f(3.5), f(7), f(7.5), f(8)],
+  release: [f(3.75), f(7.25), f(8), f(8)],
+  trace: [f(5)],
+};
+const MAX_WIN = f(8.5);
+
+// ---- Sekai stage layout (Next SEKAI lib/layout.py) ----
+const APPROACH_SCALE = Math.pow(1.06, -45); // travel of a note when it spawns
+const LANE_T = 47 / 850, LANE_B = 1176 / 850; // stage top/bottom, in travel units
+const NOTE_H = 75 / 850 / 2;                   // half note thickness, in travel units
+export function preemptTime(speed) {
+  const u = (speed - 12) / (1 - 12);
+  return 0.35 + (4 - 0.35) * Math.pow(Math.max(0, u), 1.31);
+}
 
 export class Game {
   constructor(canvas, chart, sound, track, opts) {
@@ -20,12 +49,15 @@ export class Game {
     this.sound = sound;
     this.opts = opts;
     this.auto = !!opts.auto;
-    this.approach = 7.2 / (opts.speed + 2.0); // note speed 1..12 -> seconds on screen
+    this.preempt = preemptTime(opts.speed);
     this.offset = (opts.offset || 0) / 1000;
     this.pointers = new Map();
     this.effects = [];
-    this.stats = { perfect: 0, great: 0, good: 0, miss: 0, combo: 0, maxCombo: 0, weight: 0, judged: 0, early: 0, late: 0 };
+    this.stats = { perfect: 0, great: 0, good: 0, bad: 0, miss: 0, combo: 0, maxCombo: 0, weight: 0, judged: 0, early: 0, late: 0 };
+    this.life = 1000;
     this.lastJudge = null;
+    this.comboPop = 0;
+    this.scoreShown = 0; this.scoreGain = 0; this.scoreGainAt = 0;
     this.head = 0; this.simHead = 0;
     for (const n of chart.notes) { n.judged = false; n.result = null; }
     const lead = Math.max(1.6, 2.4 - (chart.firstTime - chart.bgmOffset));
@@ -48,21 +80,25 @@ export class Game {
     this.g.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.W = W; this.H = H;
     this.cx = W / 2;
-    this.yJ = H * 0.8;
-    this.unit = Math.min(W * 0.96 / 12, H * 0.15);
-    this.ts = 0.14;
-    this.yTop = H * 0.05;
-    this.yV = (this.yTop - this.yJ * this.ts) / (1 - this.ts);
-    this.K = 1 / this.ts - 1;
-    this.sBottom = (H - this.yV) / (this.yJ - this.yV);
+    // vanishing point (travel 0) and judgement line (travel 1)
+    this.yV = H * 0.175;
+    this.yJ = H * 0.67;
+    const depth = this.yJ - this.yV;
+    // half stage width at the judgement line: Sekai ratio, but fill wide screens like the real game
+    const halfW = Math.min(W * 0.4, Math.max(depth * 0.836, W * 0.36));
+    this.lu = halfW / 6;               // px per lane unit at the judgement line
+    this.unit = this.lu;               // used for effect sizes
+    this.depth = depth;
+    this.tBottom = (H - this.yV) / depth;
   }
-  sAt(d) { return 1 / (1 + this.K * Math.max(-0.09, d)); }
-  yAt(s) { return this.yV + (this.yJ - this.yV) * s; }
-  xAt(lane, s) { return this.cx + lane * this.unit * s; }
+  // d = time until the note / preempt (1 = just spawned, 0 = on the line)
+  sAt(d) { return Math.pow(APPROACH_SCALE, Math.max(-0.12, d)); }
+  yAt(s) { return this.yV + this.depth * s; }
+  xAt(lane, s) { return this.cx + lane * this.lu * s; }
   laneFromScreen(x, y) {
-    let s = (y - this.yV) / (this.yJ - this.yV);
-    s = Math.min(this.sBottom, Math.max(0.55, s));
-    return (x - this.cx) / (this.unit * s);
+    let s = (y - this.yV) / this.depth;
+    s = Math.min(this.tBottom, Math.max(0.6, s));
+    return (x - this.cx) / (this.lu * s);
   }
 
   // ---------- time ----------
@@ -98,7 +134,7 @@ export class Game {
         if (this.paused || this.auto) return;
         const [x, y] = pos(e);
         const t = this.now();
-        const p = { x, y, lx: this.laneFromScreen(x, y), ax: x, ay: y, at: t };
+        const p = { x, y, lx: this.laneFromScreen(x, y), px: x, py: y, pt: e.timeStamp, travel: 0 };
         this.pointers.set(e.pointerId, p);
         try { cv.setPointerCapture(e.pointerId); } catch { }
         this.onDown(p, t);
@@ -110,12 +146,14 @@ export class Game {
         const [x, y] = pos(e);
         const t = this.now();
         p.x = x; p.y = y; p.lx = this.laneFromScreen(x, y);
-        const thr = Math.max(14, this.unit * 0.2);
-        if (t - p.at > 0.09) { p.ax = x; p.ay = y; p.at = t; }
-        else if (Math.hypot(x - p.ax, y - p.ay) >= thr) {
-          this.onFlick(p, t);
-          p.ax = x; p.ay = y; p.at = t;
+        // Sekai flicks are speed based: about two lane widths per second is enough.
+        const dt = Math.max(1, e.timeStamp - p.pt) / 1000;
+        const dist = Math.hypot(x - p.px, y - p.py);
+        p.travel += dist;
+        if (dist / dt >= this.lu * 2.2 * 2 && p.travel >= 6) {
+          if (this.onFlick(p, t)) p.travel = 0;
         }
+        p.px = x; p.py = y; p.pt = e.timeStamp;
       },
       up: e => {
         const p = this.pointers.get(e.pointerId);
@@ -145,28 +183,33 @@ export class Game {
     cv.removeEventListener('contextmenu', h.block);
   }
 
-  inRange(n, lx) { return Math.abs(lx - n.lane) <= n.size + 0.75; }
+  inRange(n, lx) { return Math.abs(lx - n.lane) <= n.size + 0.5; }
   touching(lane, size) {
-    for (const p of this.pointers.values()) if (Math.abs(p.lx - lane) <= size + 0.75) return true;
+    for (const p of this.pointers.values()) if (Math.abs(p.lx - lane) <= size + 0.5) return true;
     return false;
   }
+  windows(n) {
+    if (n.type === 'release') return WIN.release;
+    if (n.flick) return n.crit ? WIN.flickCrit : WIN.flick;
+    return n.crit ? WIN.tapCrit : WIN.tap;
+  }
   grade(dt, n) {
-    const a = Math.abs(dt);
-    if (a <= (n.crit ? 0.055 : 0.045)) return 'perfect';
-    if (a <= GREAT) return 'great';
-    if (a <= GOOD) return 'good';
+    const a = Math.abs(dt), w = this.windows(n);
+    if (a <= w[0]) return 'perfect';
+    if (a <= w[1]) return 'great';
+    if (a <= w[2]) return 'good';
+    if (a <= w[3]) return 'bad';
     return null;
   }
-  // Earliest-matching unjudged note within the window.
   pick(t, filter, lx) {
     const notes = this.chart.notes;
     let best = null, bestScore = Infinity;
     for (let i = this.head; i < notes.length; i++) {
       const n = notes[i];
-      if (n.t > t + GOOD) break;
+      if (n.t > t + MAX_WIN) break;
       if (n.judged || !filter(n) || !this.inRange(n, lx)) continue;
       const dt = Math.abs(t - n.t);
-      if (dt > GOOD) continue;
+      if (dt > this.windows(n)[3]) continue;
       const score = dt + Math.abs(lx - n.lane) * 0.004;
       if (score < bestScore) { best = n; bestScore = score; }
     }
@@ -178,13 +221,14 @@ export class Game {
   }
   onFlick(p, t) {
     const n = this.pick(t, n => n.flick, p.lx);
-    if (!n) return;
-    if (n.type === 'trace') this.judge(n, 'perfect', 0);
-    else this.judge(n, this.grade(t - n.t, n) || 'good', t - n.t);
+    if (!n) return false;
+    if (n.type === 'trace') this.judge(n, Math.abs(t - n.t) <= f(7.5) ? 'perfect' : 'great', 0);
+    else this.judge(n, this.grade(t - n.t, n) || 'bad', t - n.t);
+    return true;
   }
   onUp(p, t) {
     const n = this.pick(t, n => n.type === 'release', p.lx);
-    if (n) this.judge(n, this.grade(t - n.t, n) || 'good', t - n.t);
+    if (n) this.judge(n, this.grade(t - n.t, n) || 'bad', t - n.t);
   }
 
   judge(n, result, dt = 0) {
@@ -196,12 +240,23 @@ export class Game {
     if (result === 'perfect' || result === 'great') {
       s.combo++;
       if (s.combo > s.maxCombo) s.maxCombo = s.combo;
+      this.comboPop = performance.now();
     } else s.combo = 0;
+    if (result === 'miss') this.life = Math.max(0, this.life - 50);
+    else if (result === 'bad') this.life = Math.max(0, this.life - 30);
     if (result !== 'perfect' && result !== 'miss') { if (dt < 0) s.early++; else s.late++; }
-    s.weight += { perfect: 1, great: 0.75, good: 0.5, miss: 0 }[result];
-    this.lastJudge = { result, at: performance.now(), early: result !== 'perfect' && result !== 'miss' ? (dt < 0 ? 'EARLY' : 'LATE') : '' };
+    const before = this.score();
+    s.weight += { perfect: 1, great: 0.75, good: 0.5, bad: 0.25, miss: 0 }[result];
+    const gain = this.score() - before;
+    if (gain > 0) { this.scoreGain = gain; this.scoreGainAt = performance.now(); }
+    // ticks/traces don't change the judgement text in Sekai unless they miss
+    if (!(n.type === 'tick' && result === 'perfect')) {
+      this.lastJudge = { result, at: performance.now(), early: result !== 'perfect' && result !== 'miss' ? (dt < 0 ? 'FAST' : 'SLOW') : '' };
+    }
     if (result !== 'miss') {
-      this.effects.push({ lane: n.lane, size: n.size, at: performance.now(), kind: n.type, crit: n.crit, flick: n.flick });
+      const kind = n.type === 'damage' ? 'damage' : n.crit ? 'crit' : n.flick ? 'flick' : (n.type === 'tap' && !n.head) ? 'tap' : 'slide';
+      const small = n.type === 'tick' || (n.type === 'trace' && !n.flick);
+      this.effects.push({ lane: n.lane, size: n.size, at: performance.now(), kind, small, flick: n.flick, dir: n.dir });
       if (n.type === 'tick') this.sound.play('tick');
       else if (n.type === 'trace' && !n.flick) this.sound.play('trace');
       else if (n.flick) this.sound.play('flick');
@@ -219,20 +274,22 @@ export class Game {
       const dt = t - n.t;
       if (n.type === 'damage') {
         if (this.auto || dt > 0.05) { n.judged = true; n.result = 'avoid'; }
-        else if (Math.abs(dt) < 0.04 && this.touching(n.lane, n.size - 0.5)) { n.judged = true; n.result = 'hit'; this.stats.combo = 0; this.lastJudge = { result: 'miss', at: performance.now(), early: '' }; }
+        else if (Math.abs(dt) < 0.04 && this.touching(n.lane, n.size - 0.5)) { n.judged = true; n.result = 'hit'; this.stats.combo = 0; this.life = Math.max(0, this.life - 50); this.lastJudge = { result: 'miss', at: performance.now(), early: '' }; }
         continue;
       }
       if (this.auto) { if (dt >= 0) this.judge(n, 'perfect'); continue; }
-      if ((n.type === 'tick' || (n.type === 'trace' && !n.flick)) && dt >= -0.045 && this.touching(n.lane, n.size)) { this.judge(n, 'perfect'); continue; }
+      if ((n.type === 'tick' || (n.type === 'trace' && !n.flick)) && dt >= -WIN.trace[0] && this.touching(n.lane, n.size)) {
+        if (dt >= 0 || n.type === 'trace') { this.judge(n, 'perfect'); continue; }
+      }
       if (n.type === 'release' && dt >= 0 && this.touching(n.lane, n.size)) { this.judge(n, 'perfect'); continue; }
-      if (dt > GOOD) this.judge(n, 'miss');
+      const late = n.type === 'tick' || (n.type === 'trace' && !n.flick) ? WIN.trace[0] : this.windows(n)[3];
+      if (dt > late) this.judge(n, 'miss');
     }
     while (this.head < notes.length && notes[this.head].judged) this.head++;
     for (const h of this.chart.holds) {
-      if (h.t1 < t - 0.5 || h.t0 > t) { h.held = false; continue; }
-      if (h.t0 <= t && t <= h.t1) {
+      if (h.t0 <= t && t <= h.t1 && !h.guide) {
         const p = holdAt(h, t);
-        h.held = this.auto ? !h.guide : this.touching(p.lane, p.size);
+        h.held = this.auto || this.touching(p.lane, p.size);
       } else h.held = false;
     }
   }
@@ -247,17 +304,17 @@ export class Game {
     }
   }
 
+  score() { return Math.round(1000000 * this.stats.weight / Math.max(1, this.chart.total)); }
   result() {
-    const s = this.stats, total = Math.max(1, this.chart.total);
-    const score = Math.round(1000000 * s.weight / total);
-    return { ...s, total: this.chart.total, score, fc: s.miss === 0 && s.good === 0, ap: s.perfect === this.chart.total, auto: this.auto };
+    const s = this.stats;
+    return { ...s, total: this.chart.total, score: this.score(), fc: s.miss === 0 && s.good === 0 && s.bad === 0, ap: s.perfect === this.chart.total, auto: this.auto, life: this.life };
   }
 
   // ---------- drawing ----------
   draw(t) {
-    const g = this.g, W = this.W, H = this.H;
-    g.clearRect(0, 0, W, H);
-    this.drawStage(t);
+    const g = this.g;
+    g.clearRect(0, 0, this.W, this.H);
+    this.drawStage();
     this.drawHolds(t);
     this.drawSims(t);
     this.drawNotes(t);
@@ -265,7 +322,8 @@ export class Game {
     this.drawHud(t);
   }
 
-  trapezoid(l0, l1, s0, s1) {
+  // perspective quad between lanes l0..l1 and travels s0 (far) .. s1 (near)
+  quad(l0, l1, s0, s1) {
     const g = this.g;
     g.beginPath();
     g.moveTo(this.xAt(l0, s0), this.yAt(s0));
@@ -275,170 +333,236 @@ export class Game {
     g.closePath();
   }
 
-  drawStage(t) {
+  drawStage() {
     const g = this.g;
-    const s0 = this.ts, s1 = this.sBottom;
-    // body
-    const grd = g.createLinearGradient(0, this.yAt(s0), 0, this.H);
-    grd.addColorStop(0, 'rgba(14,18,40,0.25)');
-    grd.addColorStop(0.75, 'rgba(14,18,40,0.82)');
-    grd.addColorStop(1, 'rgba(14,18,40,0.9)');
+    const sB = this.tBottom;
+    // lane body: see-through, darker toward the player
+    const grd = g.createLinearGradient(0, this.yAt(LANE_T), 0, this.yAt(sB));
+    grd.addColorStop(0, 'rgba(20,14,60,0.10)');
+    grd.addColorStop(0.55, 'rgba(20,14,60,0.42)');
+    grd.addColorStop(1, 'rgba(16,10,48,0.70)');
     g.fillStyle = grd;
-    this.trapezoid(-6.15, 6.15, s0, s1); g.fill();
-    // touched lanes
+    this.quad(-6, 6, LANE_T, sB); g.fill();
+    // alternate lanes slightly
+    g.fillStyle = 'rgba(255,255,255,0.035)';
+    for (let l = -6; l < 6; l += 4) { this.quad(l, l + 2, LANE_T, sB); g.fill(); }
+    // touched lane glow
     for (const p of this.pointers.values()) {
       const l = Math.floor(Math.max(-6, Math.min(5.999, p.lx)));
-      const lg = g.createLinearGradient(0, this.yJ, 0, this.yAt(0.4));
-      lg.addColorStop(0, 'rgba(140,240,255,0.35)');
-      lg.addColorStop(1, 'rgba(140,240,255,0)');
+      const lg = g.createLinearGradient(0, this.yJ, 0, this.yAt(0.35));
+      lg.addColorStop(0, 'rgba(170,220,255,0.38)');
+      lg.addColorStop(1, 'rgba(170,220,255,0)');
       g.fillStyle = lg;
-      this.trapezoid(l, l + 1, 0.4, 1); g.fill();
+      this.quad(l, l + 1, 0.35, 1); g.fill();
     }
-    // dividers
-    for (let l = -6; l <= 6; l += 2) {
-      const edge = Math.abs(l) === 6;
-      g.strokeStyle = edge ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.18)';
-      g.lineWidth = edge ? 2.5 : 1;
-      g.beginPath();
-      g.moveTo(this.xAt(l, s0), this.yAt(s0));
-      g.lineTo(this.xAt(l, s1), this.yAt(s1));
-      g.stroke();
+    // dividers (every 2 lanes)
+    g.lineWidth = 1;
+    g.strokeStyle = 'rgba(220,225,255,0.22)';
+    g.beginPath();
+    for (let l = -4; l <= 4; l += 2) {
+      g.moveTo(this.xAt(l, LANE_T), this.yAt(LANE_T));
+      g.lineTo(this.xAt(l, sB), this.yAt(sB));
     }
-    // judgement line
-    const y = this.yJ, xl = this.xAt(-6, 1), xr = this.xAt(6, 1);
-    const jb = g.createLinearGradient(0, y - this.unit * 0.3, 0, y + this.unit * 0.3);
-    jb.addColorStop(0, 'rgba(120,230,255,0)');
-    jb.addColorStop(0.5, 'rgba(120,230,255,0.35)');
-    jb.addColorStop(1, 'rgba(120,230,255,0)');
-    g.fillStyle = jb;
-    g.fillRect(xl, y - this.unit * 0.3, xr - xl, this.unit * 0.6);
-    g.strokeStyle = '#ffffff';
-    g.lineWidth = 3;
-    g.beginPath(); g.moveTo(xl, y); g.lineTo(xr, y); g.stroke();
+    g.stroke();
+    // outer borders run from the vanishing point to the bottom of the screen
+    g.strokeStyle = 'rgba(255,255,255,0.9)';
+    g.lineWidth = 1.6;
+    g.beginPath();
+    for (const l of [-6, 6]) {
+      g.moveTo(this.xAt(l, 0.02), this.yAt(0.02));
+      g.lineTo(this.xAt(l, this.tBottom), this.H);
+    }
+    g.stroke();
+    // judgement strip: dark band with bright rails and cells
+    const a = 1 - NOTE_H, b = 1 + NOTE_H;
+    g.fillStyle = 'rgba(12,8,40,0.65)';
+    this.quad(-6, 6, a, b); g.fill();
+    g.strokeStyle = 'rgba(255,190,240,0.95)';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(this.xAt(-6, a), this.yAt(a)); g.lineTo(this.xAt(6, a), this.yAt(a));
+    g.moveTo(this.xAt(-6, b), this.yAt(b)); g.lineTo(this.xAt(6, b), this.yAt(b));
+    g.stroke();
+    g.strokeStyle = 'rgba(255,190,240,0.45)';
+    g.lineWidth = 1;
+    g.beginPath();
+    for (let l = -4; l <= 4; l += 2) { g.moveTo(this.xAt(l, a), this.yAt(a)); g.lineTo(this.xAt(l, b), this.yAt(b)); }
+    g.stroke();
   }
 
   drawHolds(t) {
-    const g = this.g, A = this.approach;
+    const g = this.g, A = this.preempt;
     const tMax = t + A;
+    g.save();
     for (const h of this.chart.holds) {
       if (h.t1 < t || h.t0 > tMax) continue;
       const a = Math.max(h.t0, t), b = Math.min(h.t1, tMax);
-      if (b <= a && h.t1 !== h.t0) continue;
-      const steps = Math.max(2, Math.min(24, Math.ceil((b - a) / A * 24) + 1));
+      if (b < a) continue;
+      const steps = Math.max(3, Math.min(28, Math.ceil((b - a) / A * 28) + 2));
       const L = [], R = [];
       for (let i = 0; i <= steps; i++) {
         const tt = a + (b - a) * i / steps;
         const p = holdAt(h, tt);
         const s = this.sAt((tt - t) / A), y = this.yAt(s);
-        L.push([this.xAt(p.lane - p.size, s), y]);
-        R.push([this.xAt(p.lane + p.size, s), y]);
+        L.push(this.xAt(p.lane - p.size, s), y);
+        R.push(this.xAt(p.lane + p.size, s), y);
       }
-      g.beginPath();
-      g.moveTo(L[0][0], L[0][1]);
-      for (const q of L) g.lineTo(q[0], q[1]);
-      for (let i = R.length - 1; i >= 0; i--) g.lineTo(R[i][0], R[i][1]);
-      g.closePath();
-      const bright = h.held ? 1.35 : 1;
-      if (h.guide) g.fillStyle = `rgba(120,255,210,${0.16 * h.alpha * bright})`;
-      else if (h.crit) g.fillStyle = `rgba(255,214,70,${0.42 * h.alpha * bright})`;
-      else g.fillStyle = `rgba(70,245,165,${0.42 * h.alpha * bright})`;
-      g.fill();
+      const path = () => {
+        g.beginPath();
+        g.moveTo(L[0], L[1]);
+        for (let i = 2; i < L.length; i += 2) g.lineTo(L[i], L[i + 1]);
+        for (let i = R.length - 2; i >= 0; i -= 2) g.lineTo(R[i], R[i + 1]);
+        g.closePath();
+      };
+      const rgb = h.crit ? RGB.crit : RGB.slide;
+      const al = h.alpha * (h.guide ? 0.35 : 1);
+      // body
+      g.globalCompositeOperation = 'source-over';
+      const yTop = L[L.length - 1], yBot = L[1];
+      const bg = g.createLinearGradient(0, yTop, 0, yBot);
+      bg.addColorStop(0, `rgba(${rgb},${0.18 * al})`);
+      bg.addColorStop(1, `rgba(${rgb},${(h.held ? 0.62 : 0.48) * al})`);
+      g.fillStyle = bg;
+      path(); g.fill();
+      // additive sheen in the middle
       if (!h.guide) {
-        g.strokeStyle = h.crit ? 'rgba(255,240,170,0.5)' : 'rgba(190,255,225,0.45)';
-        g.lineWidth = 1;
-        g.stroke();
+        g.globalCompositeOperation = 'lighter';
+        g.fillStyle = `rgba(${rgb},${h.held ? 0.28 : 0.14})`;
+        g.beginPath();
+        for (let i = 0; i < L.length; i += 2) {
+          const xm = (L[i] + R[i]) / 2, hw = (R[i] - L[i]) * 0.28;
+          if (i === 0) g.moveTo(xm - hw, L[i + 1]); else g.lineTo(xm - hw, L[i + 1]);
+        }
+        for (let i = L.length - 2; i >= 0; i -= 2) {
+          const xm = (L[i] + R[i]) / 2, hw = (R[i] - L[i]) * 0.28;
+          g.lineTo(xm + hw, L[i + 1]);
+        }
+        g.closePath(); g.fill();
       }
-      // sliding head pinned to the judgement line
+      g.globalCompositeOperation = 'source-over';
+      // sliding head pinned to the judgement line while the slide is live
       if (!h.guide && h.t0 <= t && t <= h.t1) {
         const p = holdAt(h, t);
-        this.noteBar(p.lane, p.size, 1, h.crit ? COL.crit : COL.slide, h.held ? 1 : 0.7);
-        if (h.held && Math.random() < 0.35) this.effects.push({ lane: p.lane, size: p.size * 0.6, at: performance.now(), kind: 'spark', crit: h.crit });
+        this.noteBar(p.lane, p.size, 1, h.crit ? COL.crit : COL.slide, h.held ? 1 : 0.75);
+        if (h.held && Math.random() < 0.5) {
+          this.effects.push({ lane: p.lane + (Math.random() - 0.5) * p.size * 1.6, size: 0.3, at: performance.now(), kind: 'spark', crit: h.crit, vx: (Math.random() - 0.5) * 2 });
+        }
       }
     }
+    g.restore();
   }
 
   drawSims(t) {
-    const g = this.g, A = this.approach, sims = this.chart.sims;
+    const g = this.g, A = this.preempt, sims = this.chart.sims;
     while (this.simHead < sims.length && sims[this.simHead].t < t - 0.3) this.simHead++;
-    g.lineWidth = 2;
     for (let i = this.simHead; i < sims.length; i++) {
       const sm = sims[i];
       if (sm.t > t + A) break;
       if (sm.a.judged || sm.b.judged) continue;
       const s = this.sAt((sm.t - t) / A), y = this.yAt(s);
       const [l, r] = sm.a.lane < sm.b.lane ? [sm.a, sm.b] : [sm.b, sm.a];
-      g.strokeStyle = 'rgba(255,255,255,0.75)';
-      g.lineWidth = Math.max(1.5, 3 * s);
+      g.strokeStyle = 'rgba(255,255,255,0.85)';
+      g.lineWidth = Math.max(1, this.depth * NOTE_H * 0.35 * s);
       g.beginPath();
-      g.moveTo(this.xAt(l.lane + l.size, s), y);
-      g.lineTo(this.xAt(r.lane - r.size, s), y);
+      g.moveTo(this.xAt(l.lane, s), y);
+      g.lineTo(this.xAt(r.lane, s), y);
       g.stroke();
     }
   }
 
-  noteBar(lane, size, s, col, alpha = 1, thin = false) {
+  // A Sekai-style note: perspective slab, bright rim, glowing end caps.
+  noteBar(lane, size, s, col, alpha = 1, slim = false) {
     const g = this.g;
-    const y = this.yAt(s);
-    const x0 = this.xAt(lane - size + 0.06, s), x1 = this.xAt(lane + size - 0.06, s);
-    const h = this.unit * (thin ? 0.26 : 0.42) * s;
-    const r = Math.min(h / 2, (x1 - x0) / 2);
+    const hh = NOTE_H * (slim ? 0.6 : 1);
+    const st = s * (1 - hh), sb = s * (1 + hh);
+    const l0 = lane - size + 0.05, l1 = lane + size - 0.05;
+    const yt = this.yAt(st), yb = this.yAt(sb);
+    const xtl = this.xAt(l0, st), xtr = this.xAt(l1, st), xbl = this.xAt(l0, sb), xbr = this.xAt(l1, sb);
+    const r = Math.min((yb - yt) / 2, (xbr - xbl) / 4);
     g.globalAlpha = alpha;
-    const grd = g.createLinearGradient(0, y - h / 2, 0, y + h / 2);
+    const grd = g.createLinearGradient(0, yt, 0, yb);
     grd.addColorStop(0, col[0]);
-    grd.addColorStop(1, col[1]);
+    grd.addColorStop(0.45, col[1]);
+    grd.addColorStop(1, col[2]);
     g.fillStyle = grd;
     g.beginPath();
-    g.roundRect ? g.roundRect(x0, y - h / 2, x1 - x0, h, r) : g.rect(x0, y - h / 2, x1 - x0, h);
+    g.moveTo(xtl + r, yt);
+    g.lineTo(xtr - r, yt);
+    g.quadraticCurveTo(xtr, yt, (xtr + xbr) / 2, (yt + yb) / 2);
+    g.quadraticCurveTo(xbr, yb, xbr - r, yb);
+    g.lineTo(xbl + r, yb);
+    g.quadraticCurveTo(xbl, yb, (xtl + xbl) / 2, (yt + yb) / 2);
+    g.quadraticCurveTo(xtl, yt, xtl + r, yt);
+    g.closePath();
     g.fill();
-    g.fillStyle = 'rgba(255,255,255,0.85)';
-    g.fillRect(x0 + r, y - h * 0.08, Math.max(0, x1 - x0 - 2 * r), h * 0.16);
-    g.strokeStyle = 'rgba(255,255,255,0.9)';
-    g.lineWidth = Math.max(1, 1.6 * s);
+    g.save();
+    g.clip();
+    const ym = (yt + yb) / 2;
+    g.fillStyle = 'rgba(255,255,255,0.9)';
+    const capW = Math.min((xbr - xbl) * 0.18, this.lu * 0.35 * s);
+    g.fillRect(xbl + capW, ym - (yb - yt) * 0.09, Math.max(0, xbr - xbl - capW * 2), (yb - yt) * 0.18);
+    // bright end caps
+    g.globalCompositeOperation = 'lighter';
+    g.fillStyle = 'rgba(255,255,255,0.55)';
+    g.fillRect(xbl + r * 0.3, yt + (yb - yt) * 0.2, capW * 0.6, (yb - yt) * 0.6);
+    g.fillRect(xbr - r * 0.3 - capW * 0.6, yt + (yb - yt) * 0.2, capW * 0.6, (yb - yt) * 0.6);
+    g.restore();
+    g.strokeStyle = 'rgba(255,255,255,0.95)';
+    g.lineWidth = Math.max(1, 2 * s);
     g.stroke();
     g.globalAlpha = 1;
   }
 
+  // Stacked chevrons above flick notes, leaning with the flick direction.
   arrow(n, s) {
-    const g = this.g, y = this.yAt(s), x = this.xAt(n.lane, s);
+    const g = this.g, y = this.yAt(s * (1 - NOTE_H)), x = this.xAt(n.lane, s);
     const up = n.dir < 3;
-    const tilt = n.dir === 1 || n.dir === 4 ? -1 : n.dir === 2 || n.dir === 5 ? 1 : 0;
-    const w = this.unit * Math.min(0.9, 0.45 + n.size * 0.12) * s;
-    const len = this.unit * 0.65 * s;
+    const lean = n.dir === 1 || n.dir === 4 ? -1 : n.dir === 2 || n.dir === 5 ? 1 : 0;
+    const w = this.lu * s * Math.min(2.4, 0.9 + n.size * 0.35);
+    const hgt = this.depth * NOTE_H * 2.2 * s;
     const sign = up ? -1 : 1;
-    const base = y + sign * this.unit * 0.25 * s;
-    g.fillStyle = n.crit ? '#ffe27a' : '#ff6f9f';
-    g.strokeStyle = '#fff';
-    g.lineWidth = Math.max(1, 1.5 * s);
-    g.beginPath();
-    g.moveTo(x - w / 2, base);
-    g.lineTo(x + w / 2, base);
-    g.lineTo(x + tilt * w * 0.6, base + sign * len);
-    g.closePath();
-    g.fill(); g.stroke();
+    const bob = (Math.sin(performance.now() / 90) + 1) * 0.08 * hgt;
+    for (let k = 0; k < 2; k++) {
+      const base = y + sign * (hgt * 0.15 + k * hgt * 0.55 + bob);
+      g.fillStyle = k ? (n.crit ? 'rgba(255,230,120,0.75)' : 'rgba(255,140,190,0.75)') : (n.crit ? '#ffe27a' : '#ff6f9f');
+      g.strokeStyle = 'rgba(255,255,255,0.95)';
+      g.lineWidth = Math.max(1, 1.6 * s);
+      const tipX = x + lean * w * 0.45, tipY = base + sign * hgt * 0.8;
+      g.beginPath();
+      g.moveTo(x - w / 2, base);
+      g.lineTo(tipX, tipY);
+      g.lineTo(x + w / 2, base);
+      g.lineTo(tipX * 0.5 + x * 0.5, base + sign * hgt * 0.25);
+      g.closePath();
+      g.fill(); g.stroke();
+    }
   }
 
-  diamond(lane, s, col, k = 0.32) {
-    const g = this.g, y = this.yAt(s), x = this.xAt(lane, s), r = this.unit * k * s;
+  diamond(lane, s, col, k = 0.42) {
+    const g = this.g, y = this.yAt(s), x = this.xAt(lane, s);
+    const rx = this.lu * k * s, ry = this.depth * NOTE_H * 1.3 * s;
     g.fillStyle = col[1];
     g.strokeStyle = '#fff';
-    g.lineWidth = Math.max(1, 1.5 * s);
+    g.lineWidth = Math.max(1, 1.6 * s);
     g.beginPath();
-    g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y); g.closePath();
+    g.moveTo(x, y - ry); g.lineTo(x + rx, y); g.lineTo(x, y + ry); g.lineTo(x - rx, y); g.closePath();
     g.fill(); g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.8)';
+    g.beginPath();
+    g.moveTo(x, y - ry * 0.45); g.lineTo(x + rx * 0.45, y); g.lineTo(x, y + ry * 0.45); g.lineTo(x - rx * 0.45, y); g.closePath();
+    g.fill();
   }
 
   drawNotes(t) {
-    const A = this.approach, notes = this.chart.notes;
+    const A = this.preempt, notes = this.chart.notes;
     let end = this.head;
     while (end < notes.length && notes[end].t <= t + A) end++;
-    // far notes first so near ones draw on top
     for (let i = end - 1; i >= this.head; i--) {
       const n = notes[i];
       if (n.judged) continue;
       const d = (n.t - t) / A;
-      if (d < -0.09) continue;
+      if (d < -0.12) continue;
       const s = this.sAt(d);
-      const fade = d > 0.85 ? (1 - d) / 0.15 : 1;
       if (n.type === 'tick') { this.diamond(n.lane, s, n.crit ? COL.crit : COL.slide); continue; }
       let col;
       if (n.type === 'damage') col = COL.damage;
@@ -447,10 +571,10 @@ export class Game {
       else if (n.type === 'tap' && !n.head) col = COL.tap;
       else col = COL.slide;
       if (n.type === 'trace') {
-        this.noteBar(n.lane, n.size, s, col, fade, true);
-        this.diamond(n.lane, s, col, 0.2);
+        this.noteBar(n.lane, n.size, s, col, 1, true);
+        this.diamond(n.lane, s, col, 0.3);
       } else {
-        this.noteBar(n.lane, n.size, s, col, fade);
+        this.noteBar(n.lane, n.size, s, col, 1);
       }
       if (n.flick) this.arrow(n, s);
     }
@@ -463,32 +587,58 @@ export class Game {
     const keep = [];
     for (const e of this.effects) {
       const age = (now - e.at) / 1000;
-      const life = e.kind === 'spark' ? 0.25 : 0.4;
+      const life = e.kind === 'spark' ? 0.35 : e.small ? 0.25 : 0.42;
       if (age > life) continue;
       keep.push(e);
-      const k = age / life;
+      const k = age / life, inv = 1 - k;
+      const rgb = e.kind === 'spark' ? (e.crit ? RGB.crit : RGB.slide) : RGB[e.kind] || RGB.tap;
       const x = this.xAt(e.lane, 1), y = this.yJ;
-      const w = (e.size * 2 + 0.6) * this.unit;
-      const c = e.crit ? '255,210,80' : e.flick ? '255,110,170' : e.kind === 'tap' ? '110,220,255' : '110,255,190';
       if (e.kind === 'spark') {
-        g.fillStyle = `rgba(${c},${(1 - k) * 0.7})`;
-        const sx = x + (Math.sin(e.at) * 0.5) * w, sy = y - k * this.unit * 1.2;
-        g.beginPath(); g.arc(sx, sy, this.unit * 0.06 * (1 - k) + 1, 0, Math.PI * 2); g.fill();
+        g.fillStyle = `rgba(${rgb},${inv * 0.9})`;
+        const sx = this.xAt(e.lane + (e.vx || 0) * k, 1), sy = y - k * this.depth * 0.18;
+        g.beginPath(); g.arc(sx, sy, 1.5 + 2.5 * inv, 0, Math.PI * 2); g.fill();
         continue;
       }
-      // light column
-      const hgt = this.unit * (2.4 + (e.crit ? 1 : 0));
-      const lg = g.createLinearGradient(0, y, 0, y - hgt);
-      lg.addColorStop(0, `rgba(${c},${0.55 * (1 - k)})`);
-      lg.addColorStop(1, `rgba(${c},0)`);
-      g.fillStyle = lg;
-      g.fillRect(x - w / 2 * (1 - k * 0.3), y - hgt, w * (1 - k * 0.3), hgt);
-      // ring
-      g.strokeStyle = `rgba(${c},${1 - k})`;
-      g.lineWidth = 3 * (1 - k) + 1;
+      const l0 = e.lane - e.size, l1 = e.lane + e.size;
+      if (!e.small) {
+        // light column rising up the lane
+        const top = 1 - (0.55 + 0.1 * k);
+        const lg = g.createLinearGradient(0, this.yJ, 0, this.yAt(top));
+        lg.addColorStop(0, `rgba(${rgb},${0.6 * inv})`);
+        lg.addColorStop(0.5, `rgba(${rgb},${0.22 * inv})`);
+        lg.addColorStop(1, `rgba(${rgb},0)`);
+        g.fillStyle = lg;
+        const shrink = e.size * 0.15 * k;
+        this.quad(l0 + shrink, l1 - shrink, top, 1);
+        g.fill();
+      }
+      // diamond flash on the line
+      const rx = (e.size * this.lu * 0.75 + this.lu * 0.6) * (0.6 + k * (e.small ? 0.4 : 0.8));
+      const ry = this.depth * NOTE_H * (2.2 + k * 2.4) * (e.small ? 0.6 : 1);
+      g.fillStyle = `rgba(${rgb},${0.35 * inv})`;
+      g.strokeStyle = `rgba(255,255,255,${0.85 * inv})`;
+      g.lineWidth = 2 * inv + 0.5;
       g.beginPath();
-      g.ellipse(x, y, w * (0.35 + k * 0.45), this.unit * (0.18 + k * 0.4), 0, 0, Math.PI * 2);
-      g.stroke();
+      g.moveTo(x, y - ry); g.lineTo(x + rx, y); g.lineTo(x, y + ry); g.lineTo(x - rx, y); g.closePath();
+      g.fill(); g.stroke();
+      // core burst
+      const rg = g.createRadialGradient(x, y, 0, x, y, rx * 0.8);
+      rg.addColorStop(0, `rgba(255,255,255,${0.75 * inv})`);
+      rg.addColorStop(0.4, `rgba(${rgb},${0.45 * inv})`);
+      rg.addColorStop(1, `rgba(${rgb},0)`);
+      g.fillStyle = rg;
+      g.beginPath(); g.ellipse(x, y, rx * 0.8, ry * 0.9, 0, 0, Math.PI * 2); g.fill();
+      // flick streak
+      if (e.flick && !e.small) {
+        const sign = e.dir >= 3 ? 1 : -1;
+        const lean = e.dir === 1 || e.dir === 4 ? -1 : e.dir === 2 || e.dir === 5 ? 1 : 0;
+        g.strokeStyle = `rgba(255,255,255,${0.8 * inv})`;
+        g.lineWidth = 3 * inv + 1;
+        g.beginPath();
+        g.moveTo(x, y);
+        g.lineTo(x + lean * this.lu * 2 * k, y + sign * this.depth * 0.3 * (0.3 + k));
+        g.stroke();
+      }
     }
     this.effects = keep;
     g.restore();
@@ -496,61 +646,109 @@ export class Game {
 
   drawHud(t) {
     const g = this.g, W = this.W, H = this.H, s = this.stats;
-    const scale = Math.min(W, H) / 800;
-    // combo
-    if (s.combo >= 2) {
+    const sc = Math.max(0.7, Math.min(W / 1180, H / 820) * 1.1);
+    const font = (w, px, it = true) => `${it ? 'italic ' : ''}${w} ${Math.round(px * sc)}px "Avenir Next", "Segoe UI", system-ui, sans-serif`;
+    const now = performance.now();
+
+    // combo, right of the stage
+    if (s.combo >= 3) {
+      const cx = Math.min(W - 70 * sc, this.cx + this.lu * 6 * 0.78 + 40 * sc);
+      const pop = 1 + Math.max(0, 1 - (now - this.comboPop) / 120) * 0.12;
       g.textAlign = 'center';
-      g.fillStyle = 'rgba(255,255,255,0.92)';
-      g.font = `italic 800 ${Math.round(64 * scale)}px "Avenir Next", "Segoe UI", system-ui, sans-serif`;
-      g.fillText(String(s.combo), this.cx, H * 0.4);
-      g.font = `800 ${Math.round(15 * scale)}px "Avenir Next", system-ui, sans-serif`;
-      g.fillStyle = 'rgba(160,240,255,0.9)';
-      g.fillText(this.auto ? 'AUTO  COMBO' : 'COMBO', this.cx, H * 0.4 + 24 * scale);
+      g.font = font(800, 15);
+      g.fillStyle = 'rgba(255,255,255,0.9)';
+      g.fillText(this.auto ? 'AUTO' : 'COMBO', cx, H * 0.39);
+      g.save();
+      g.translate(cx, H * 0.39 + 52 * sc);
+      g.scale(pop, pop);
+      g.font = font(900, 58);
+      g.lineWidth = 6 * sc;
+      g.strokeStyle = 'rgba(40,20,90,0.45)';
+      g.strokeText(String(s.combo), 0, 0);
+      const cg = g.createLinearGradient(0, -46 * sc, 0, 0);
+      cg.addColorStop(0, '#ffffff');
+      cg.addColorStop(1, s.miss + s.good + s.bad === 0 ? '#ffd6f2' : '#d8e6ff');
+      g.fillStyle = cg;
+      g.fillText(String(s.combo), 0, 0);
+      g.restore();
     }
-    // judgement word
+
+    // judgement word, just above the line
     const j = this.lastJudge;
     if (j) {
-      const age = (performance.now() - j.at) / 1000;
-      if (age < 0.5) {
-        const pop = 1 + Math.max(0, 0.15 - age) * 2;
+      const age = (now - j.at) / 1000;
+      if (age < 0.6) {
+        const pop = 1 + Math.max(0, 0.08 - age) * 3;
         g.save();
-        g.translate(this.cx, H * 0.56);
+        g.translate(this.cx, this.yJ - this.depth * 0.2);
         g.scale(pop, pop);
         g.textAlign = 'center';
-        g.globalAlpha = age > 0.35 ? (0.5 - age) / 0.15 : 1;
-        g.font = `italic 900 ${Math.round(36 * scale)}px "Avenir Next", system-ui, sans-serif`;
-        g.lineWidth = 5 * scale;
-        g.strokeStyle = 'rgba(20,20,50,0.6)';
+        g.globalAlpha = age > 0.45 ? (0.6 - age) / 0.15 : 1;
+        g.font = font(900, 30);
+        const st = JUDGE_STYLE[j.result] || JUDGE_STYLE.miss;
+        const jg = g.createLinearGradient(-90 * sc, -24 * sc, 90 * sc, 4 * sc);
+        st.forEach((c, i) => jg.addColorStop(i / Math.max(1, st.length - 1), c));
+        g.lineWidth = 5 * sc;
+        g.strokeStyle = 'rgba(30,16,70,0.55)';
         g.strokeText(j.result.toUpperCase(), 0, 0);
-        g.fillStyle = JUDGE_COL[j.result] || '#fff';
+        g.fillStyle = jg;
         g.fillText(j.result.toUpperCase(), 0, 0);
         if (j.early) {
-          g.font = `800 ${Math.round(13 * scale)}px "Avenir Next", system-ui, sans-serif`;
-          g.fillStyle = j.early === 'EARLY' ? '#8fd4ff' : '#ff9f8f';
-          g.fillText(j.early, 0, 20 * scale);
+          g.font = font(800, 12, false);
+          g.fillStyle = j.early === 'FAST' ? '#9fdcff' : '#ffb19f';
+          g.fillText(j.early, 0, 18 * sc);
         }
         g.restore();
       }
     }
-    // score + progress
-    const res = this.result();
-    g.textAlign = 'right';
-    g.fillStyle = '#fff';
-    g.font = `italic 800 ${Math.round(26 * scale)}px "Avenir Next", system-ui, sans-serif`;
-    g.fillText(res.score.toLocaleString('en-US').padStart(7, '0'), W - 18, 38 * scale + 8);
-    g.font = `700 ${Math.round(12 * scale)}px "Avenir Next", system-ui, sans-serif`;
-    g.fillStyle = 'rgba(200,230,255,0.85)';
-    g.fillText('SCORE', W - 18, 54 * scale + 8);
-    const pw = Math.min(260, W * 0.3), px = W - 18 - pw, py = 62 * scale + 10;
-    g.fillStyle = 'rgba(255,255,255,0.2)';
-    g.fillRect(px, py, pw, 4);
-    g.fillStyle = '#7ee8ff';
-    g.fillRect(px, py, pw * Math.max(0, Math.min(1, t / Math.max(1, this.songLen))), 4);
-    if (t < 0) {
+
+    // score panel, top left
+    const score = this.score();
+    this.scoreShown += (score - this.scoreShown) * 0.25;
+    const px = 76 * sc, py = 16 * sc;
+    const rank = score >= 950000 ? 'S' : score >= 850000 ? 'A' : score >= 700000 ? 'B' : score >= 500000 ? 'C' : 'D';
+    g.fillStyle = 'rgba(20,14,60,0.55)';
+    g.fillRect(px, py, 44 * sc, 44 * sc);
+    g.strokeStyle = 'rgba(255,255,255,0.8)'; g.lineWidth = 1.5;
+    g.strokeRect(px, py, 44 * sc, 44 * sc);
+    g.textAlign = 'center'; g.fillStyle = '#fff'; g.font = font(900, 30, false);
+    g.fillText(rank, px + 22 * sc, py + 33 * sc);
+    const bx = px + 52 * sc, bw = Math.min(260 * sc, W * 0.26);
+    g.textAlign = 'left';
+    g.font = font(800, 10, false); g.fillStyle = 'rgba(255,255,255,0.85)';
+    g.fillText('SCORE', bx, py + 10 * sc);
+    g.fillStyle = 'rgba(10,8,40,0.55)'; g.fillRect(bx, py + 14 * sc, bw, 8 * sc);
+    const sg = g.createLinearGradient(bx, 0, bx + bw, 0);
+    sg.addColorStop(0, '#6ff2ff'); sg.addColorStop(1, '#c58bff');
+    g.fillStyle = sg; g.fillRect(bx, py + 14 * sc, bw * Math.min(1, this.scoreShown / 1000000), 8 * sc);
+    g.fillStyle = 'rgba(255,255,255,0.7)';
+    for (const m of [0.5, 0.7, 0.85, 0.95]) g.fillRect(bx + bw * m - 1, py + 12 * sc, 2, 12 * sc);
+    g.font = font(800, 18, false); g.fillStyle = '#fff';
+    const shown = String(Math.round(this.scoreShown)).padStart(8, '0');
+    g.fillText(shown, bx, py + 42 * sc);
+    if (now - this.scoreGainAt < 700) {
+      g.font = font(700, 11, false); g.fillStyle = 'rgba(200,240,255,0.9)';
+      g.fillText('+' + this.scoreGain, bx + g.measureText(shown).width * 1.7 + 8, py + 41 * sc);
+    }
+    // progress
+    g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect(0, 0, W, 3);
+    g.fillStyle = 'rgba(255,255,255,0.75)'; g.fillRect(0, 0, W * Math.max(0, Math.min(1, t / Math.max(1, this.songLen))), 3);
+
+    // life, top right (pause button sits right of it)
+    const lw = Math.min(170 * sc, W * 0.18), lx = W - 74 * sc - lw, ly = py + 6 * sc;
+    g.font = font(800, 10, false); g.fillStyle = 'rgba(255,255,255,0.85)';
+    g.textAlign = 'left'; g.fillText('LIFE', lx, ly + 4 * sc);
+    g.textAlign = 'right'; g.font = font(800, 13, false); g.fillStyle = '#fff';
+    g.fillText(String(this.life), lx + lw, ly + 5 * sc);
+    g.fillStyle = 'rgba(10,8,40,0.55)'; g.fillRect(lx, ly + 10 * sc, lw, 8 * sc);
+    g.fillStyle = this.life > 300 ? '#7cf5a0' : '#ff7a8a';
+    g.fillRect(lx, ly + 10 * sc, lw * this.life / 1000, 8 * sc);
+
+    if (t < -0.2) {
       g.textAlign = 'center';
-      g.fillStyle = 'rgba(255,255,255,0.9)';
-      g.font = `italic 800 ${Math.round(22 * scale)}px "Avenir Next", system-ui, sans-serif`;
-      g.fillText(this.auto ? 'AUTO PLAY' : 'GET READY', this.cx, H * 0.45);
+      g.fillStyle = `rgba(255,255,255,${Math.min(1, -t)})`;
+      g.font = font(800, 20);
+      g.fillText(this.auto ? 'AUTO PLAY' : 'READY', this.cx, this.yJ - this.depth * 0.35);
     }
   }
 }

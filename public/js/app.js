@@ -9,7 +9,7 @@ const sound = new Sound();
 
 // ---------- settings ----------
 const SKEY = 'stagelight.settings';
-const settings = Object.assign({ speed: 9, offset: 0, sfx: true, dim: false }, JSON.parse(localStorage.getItem(SKEY) || '{}'));
+const settings = Object.assign({ speed: 10, offset: 0, sfx: true, dim: false }, JSON.parse(localStorage.getItem(SKEY) || '{}'));
 const saveSettings = () => localStorage.setItem(SKEY, JSON.stringify(settings));
 function syncSettingsUI() {
   $('spd').value = $('s-spd').value = settings.speed;
@@ -71,6 +71,29 @@ function renderRecent() {
 renderRecent();
 
 let server = null, page = 0, pageCount = 1, keywords = '', serverInfo = null;
+let filter = 'rec', canFilter = false;
+// Filters for servers with advanced search (UntitledCharts and others built the same way).
+const FILTERS = {
+  rec: { rated: 'staff_pick,spotlight', sort_by: 'likes', sort_order: 'desc', tags_exclude: 'gimmick,dynamic_stages,showcase,epilepsy_warning' },
+  trend: { sort_by: 'decaying_likes', sort_order: 'desc', tags_exclude: 'gimmick,dynamic_stages,epilepsy_warning' },
+  liked: { sort_by: 'likes', sort_order: 'desc' },
+  new: { sort_by: 'published_at', sort_order: 'desc' },
+  all: null,
+};
+async function detectFilters(s) {
+  try {
+    const li = await s.levelInfo();
+    const opts = (li.searches || []).flatMap(f => f.type === 'advanced' || !f.type ? (f.options || []) : []);
+    const has = q => opts.find(o => o.query === q);
+    const sort = has('sort_by');
+    return !!(sort && (sort.values || []).some(v => v.name === 'likes') && has('tags_exclude'));
+  } catch { return false; }
+}
+document.querySelectorAll('#filters .chip').forEach(c => c.onclick = () => {
+  filter = c.dataset.f;
+  document.querySelectorAll('#filters .chip').forEach(x => x.classList.toggle('on', x === c));
+  page = 0; loadPage();
+});
 async function connect(input) {
   $('home-err').textContent = '';
   let base;
@@ -87,6 +110,8 @@ async function connect(input) {
     $('srv-desc').textContent = text(info.description).split('\n').filter(l => !/^-{4,}$/.test(l.trim())).join('\n');
     remember(base, title);
     page = 0; keywords = ''; $('q').value = '';
+    canFilter = await detectFilters(s);
+    $('filters').classList.toggle('hidden', !canFilter);
     show('browse');
     await loadPage();
   } catch (e) {
@@ -109,7 +134,7 @@ async function loadPage() {
   for (let i = 0; i < 8; i++) { const sk = document.createElement('div'); sk.className = 'card skeleton'; grid.append(sk); }
   $('pageinfo').textContent = '';
   try {
-    const res = await server.levels(page, keywords);
+    const res = await server.levels(page, keywords, canFilter ? FILTERS[filter] : null);
     pageCount = res.pageCount > 0 ? res.pageCount : 1;
     grid.innerHTML = '';
     const items = res.items || [];
@@ -222,6 +247,8 @@ function startGame(chart, track, auto) {
   const cover = cur.demo ? '' : (cur.server.srl(cur.item.cover) || '');
   $('game-bg').style.backgroundImage = cover ? `url("${cover.replace(/"/g, '%22')}")` : '';
   $('game-bg').classList.toggle('dim', settings.dim);
+  $('game-jacket').style.backgroundImage = cover ? `url("${cover.replace(/"/g, '%22')}")` : '';
+  $('game').classList.toggle('dim-bg', settings.dim);
   $('g-title').textContent = text(cur.item.title) + (auto ? '  ·  AUTO' : '');
   game = new Game($('cv'), chart, sound, track, {
     auto, speed: settings.speed, offset: settings.offset,
@@ -252,7 +279,7 @@ function showResult(r) {
   const badge = $('r-badge');
   badge.className = 'badge ' + (r.ap ? 'ap' : r.fc ? 'fc' : 'clear');
   badge.textContent = r.auto ? '' : r.ap ? 'ALL PERFECT' : r.fc ? 'FULL COMBO' : 'CLEAR';
-  $('r-p').textContent = r.perfect; $('r-gr').textContent = r.great; $('r-go').textContent = r.good; $('r-m').textContent = r.miss;
+  $('r-p').textContent = r.perfect; $('r-gr').textContent = r.great; $('r-go').textContent = r.good; $('r-b').textContent = r.bad; $('r-m').textContent = r.miss;
   $('r-c').textContent = r.maxCombo;
   $('r-el').textContent = `${r.early} / ${r.late}`;
   show('result');
