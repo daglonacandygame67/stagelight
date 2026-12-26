@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Stagelight">
+<meta name="theme-color" content="#0d1230">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<title>Stagelight</title>
+</head>
+<body>
+<div id="bg"></div>
+
+<!-- HOME -->
+<section id="home" class="screen active">
+  <div class="home-wrap">
+    <div class="brand">
+      <div class="logo">STAGE<span>LIGHT</span></div>
+      <p class="tag">A 12-lane rhythm player for Sonolus servers, made for iPad</p>
+    </div>
+    <div class="panel connect">
+      <label for="addr">Server address</label>
+      <div class="row">
+        <input id="addr" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="untitledcharts.com">
+        <button id="go" class="btn primary">Connect</button>
+      </div>
+      <div class="picks">
+        <span class="picks-label">Servers</span>
+        <button class="chip" data-addr="https://untitledcharts.com">UntitledCharts · Sekai charts</button>
+        <button class="chip" data-addr="https://ohdam.vercel.app">The's Server</button>
+      </div>
+      <div id="recent" class="picks"></div>
+      <p id="home-err" class="err"></p>
+    </div>
+    <div class="home-actions">
+      <button id="demo" class="btn big">▶ Play the demo song</button>
+      <button id="open-settings" class="btn ghost">Settings</button>
+    </div>
+    <p class="fine">Paste any Sonolus server address or share link. Project Sekai-style charts (pjsekai, Next SEKAI and Next RUSH engines) are supported.<br>For full screen on iPad: Share → <b>Add to Home Screen</b>.</p>
+  </div>
+</section>
+
+<!-- BROWSE -->
+<section id="browse" class="screen">
+  <header class="bar">
+    <button class="btn ghost back" data-back="home">‹ Servers</button>
+    <div class="bar-title"><b id="srv-title">Server</b><small id="srv-addr"></small></div>
+    <form id="search" class="search"><input id="q" type="search" placeholder="Search songs, artists, charters"><button class="btn">Search</button></form>
+  </header>
+  <p id="srv-desc" class="srv-desc"></p>
+  <div id="grid" class="grid"></div>
+  <div class="pager">
+    <button id="prev" class="btn ghost">‹ Prev</button>
+    <span id="pageinfo"></span>
+    <button id="next" class="btn ghost">Next ›</button>
+  </div>
+</section>
+
+<!-- DETAIL -->
+<section id="detail" class="screen">
+  <header class="bar">
+    <button class="btn ghost back" data-back="browse">‹ Songs</button>
+  </header>
+  <div class="detail-wrap">
+    <div class="jacket"><img id="d-cover" alt=""><span id="d-rating" class="lv"></span></div>
+    <div class="d-info">
+      <h1 id="d-title"></h1>
+      <p id="d-artists" class="artists"></p>
+      <p class="meta"><span>Charter</span> <b id="d-author"></b></p>
+      <p class="meta"><span>Engine</span> <b id="d-engine"></b></p>
+      <div id="d-tags" class="tags"></div>
+      <div class="d-actions">
+        <button id="play" class="btn big primary">PLAY</button>
+        <button id="watch" class="btn big ghost">Watch auto</button>
+      </div>
+      <div class="quick">
+        <label>Note speed <b id="spd-v"></b><input id="spd" type="range" min="1" max="12" step="0.5"></label>
+      </div>
+      <p id="d-status" class="status"></p>
+    </div>
+  </div>
+</section>
+
+<!-- GAME -->
+<section id="game" class="screen">
+  <div id="game-bg"></div>
+  <canvas id="cv"></canvas>
+  <button id="pause" class="pausebtn" aria-label="Pause"><i></i><i></i></button>
+  <div id="g-title" class="g-title"></div>
+  <div id="pausemenu" class="overlay hidden">
+    <div class="panel menu">
+      <h2>Paused</h2>
+      <button id="resume" class="btn big primary">Resume</button>
+      <button id="retry" class="btn big ghost">Retry</button>
+      <button id="quit" class="btn big ghost">Quit</button>
+    </div>
+  </div>
+</section>
+
+<!-- RESULT -->
+<section id="result" class="screen">
+  <div class="result-wrap">
+    <div class="r-head">
+      <img id="r-cover" alt="">
+      <div>
+        <p class="r-label" id="r-mode">LIVE RESULT</p>
+        <h1 id="r-title"></h1>
+        <div id="r-badge" class="badge"></div>
+      </div>
+    </div>
+    <div class="r-score"><span>SCORE</span><b id="r-score"></b><em id="r-rank"></em></div>
+    <div class="r-grid">
+      <div class="j perfect"><span>PERFECT</span><b id="r-p"></b></div>
+      <div class="j great"><span>GREAT</span><b id="r-gr"></b></div>
+      <div class="j good"><span>GOOD</span><b id="r-go"></b></div>
+      <div class="j miss"><span>MISS</span><b id="r-m"></b></div>
+      <div class="j combo"><span>MAX COMBO</span><b id="r-c"></b></div>
+      <div class="j el"><span>EARLY / LATE</span><b id="r-el"></b></div>
+    </div>
+    <div class="r-actions">
+      <button id="r-retry" class="btn big primary">Retry</button>
+      <button id="r-back" class="btn big ghost">Back to songs</button>
+    </div>
+  </div>
+</section>
+
+<!-- SETTINGS -->
+<div id="settings" class="overlay hidden">
+  <div class="panel menu settings">
+    <h2>Settings</h2>
+    <label>Note speed <b id="s-spd-v"></b><input id="s-spd" type="range" min="1" max="12" step="0.5"></label>
+    <label>Timing offset <b id="s-off-v"></b><input id="s-off" type="range" min="-200" max="200" step="5"></label>
+    <p class="hint">Notes feel early? Move the offset right. Using Bluetooth headphones? Try +150 ms or more.</p>
+    <label class="toggle"><input id="s-sfx" type="checkbox"> Hit sounds</label>
+    <label class="toggle"><input id="s-dim" type="checkbox"> Dark background</label>
+    <button id="s-close" class="btn big primary">Done</button>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

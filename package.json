@@ -1,0 +1,8 @@
+{
+  "name": "stagelight",
+  "private": true,
+  "version": "1.0.0",
+  "description": "iPad-friendly web player for Sonolus servers (Project Sekai-style charts)",
+  "type": "module",
+  "scripts": { "test": "node tests/parse.test.mjs" }
+}
