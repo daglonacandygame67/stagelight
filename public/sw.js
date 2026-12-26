@@ -1,5 +1,5 @@
 // Network-first app shell cache so the player opens even on a flaky connection.
-const CACHE = "stagelight-v4";
+const CACHE = "stagelight-v5";
 self.addEventListener('install', e => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {

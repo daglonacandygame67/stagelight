@@ -36,7 +36,7 @@ const MAX_WIN = f(8.5);
 const APPROACH_SCALE = Math.pow(1.06, -45); // travel of a note when it spawns
 const LANE_T = 47 / 850, LANE_B = 1176 / 850; // stage top/bottom, in travel units
 const NOTE_H = 75 / 850 / 2;                   // half note thickness, in travel units
-const NOTE_T = NOTE_H * 1.55;                  // drawn note thickness (thicker than stock for readability)
+const NOTE_T = NOTE_H * 1.8;                   // drawn note thickness (thicker than stock for readability)
 export function preemptTime(speed) {
   const u = (speed - 12) / (1 - 12);
   return 0.35 + (4 - 0.35) * Math.pow(Math.max(0, u), 1.31);
@@ -426,26 +426,38 @@ export class Game {
       g.globalCompositeOperation = 'source-over';
       const yTop = L[L.length - 1], yBot = L[1];
       const bg = g.createLinearGradient(0, yTop, 0, yBot);
-      bg.addColorStop(0, `rgba(${rgb},${0.18 * al})`);
-      bg.addColorStop(1, `rgba(${rgb},${(h.held ? 0.62 : 0.48) * al})`);
+      bg.addColorStop(0, `rgba(${rgb},${0.42 * al})`);
+      bg.addColorStop(1, `rgba(${rgb},${(h.held ? 0.88 : 0.72) * al})`);
       g.fillStyle = bg;
       path(); g.fill();
       // additive sheen in the middle
       if (!h.guide) {
         g.globalCompositeOperation = 'lighter';
-        g.fillStyle = `rgba(${rgb},${h.held ? 0.28 : 0.14})`;
+        g.fillStyle = `rgba(255,255,255,${h.held ? 0.32 : 0.2})`;
         g.beginPath();
         for (let i = 0; i < L.length; i += 2) {
-          const xm = (L[i] + R[i]) / 2, hw = (R[i] - L[i]) * 0.28;
+          const xm = (L[i] + R[i]) / 2, hw = (R[i] - L[i]) * 0.22;
           if (i === 0) g.moveTo(xm - hw, L[i + 1]); else g.lineTo(xm - hw, L[i + 1]);
         }
         for (let i = L.length - 2; i >= 0; i -= 2) {
-          const xm = (L[i] + R[i]) / 2, hw = (R[i] - L[i]) * 0.28;
+          const xm = (L[i] + R[i]) / 2, hw = (R[i] - L[i]) * 0.22;
           g.lineTo(xm + hw, L[i + 1]);
         }
         g.closePath(); g.fill();
       }
       g.globalCompositeOperation = 'source-over';
+      // bright side rails so the hold's shape reads clearly
+      if (!h.guide) {
+        g.strokeStyle = `rgba(255,255,255,${0.85 * al})`;
+        g.lineWidth = Math.max(2, this.lu * 0.07);
+        g.shadowColor = `rgba(${rgb},0.9)`; g.shadowBlur = 8;
+        for (const side of [L, R]) {
+          g.beginPath(); g.moveTo(side[0], side[1]);
+          for (let i = 2; i < side.length; i += 2) g.lineTo(side[i], side[i + 1]);
+          g.stroke();
+        }
+        g.shadowBlur = 0;
+      }
       // sliding head pinned to the judgement line while the slide is live
       if (!h.guide && h.t0 <= t && t <= h.t1) {
         const p = holdAt(h, t);
@@ -518,7 +530,7 @@ export class Game {
     const l0 = lane - size + 0.05, l1 = lane + size - 0.05;
     const yt = this.yAt(st), yb = this.yAt(sb);
     const xtl = this.xAt(l0, st), xtr = this.xAt(l1, st), xbl = this.xAt(l0, sb), xbr = this.xAt(l1, sb);
-    const r = Math.min((yb - yt) / 2, (xbr - xbl) / 4);
+    const r = Math.min((yb - yt) * 0.32, (xbr - xbl) / 4);
     g.globalAlpha = alpha;
     const grd = g.createLinearGradient(0, yt, 0, yb);
     grd.addColorStop(0, col[0]);
