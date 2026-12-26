@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Stagelight">
-<meta name="theme-color" content="#0d1230">
+<meta name="theme-color" content="#e9ecff">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="icon" href="icon.svg">
@@ -15,81 +15,70 @@
 <title>Stagelight</title>
 </head>
 <body>
-<div id="bg"></div>
+<div id="sky"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
 
 <!-- HOME -->
 <section id="home" class="screen active">
-  <div class="home-wrap">
-    <div class="brand">
-      <div class="logo">STAGE<span>LIGHT</span></div>
-      <p class="tag">A 12-lane rhythm player for Sonolus servers, made for iPad</p>
+  <div class="home">
+    <div class="hero">
+      <div class="logo"><b>STAGE</b><b class="o">LIGHT</b></div>
+      <p class="tag">Sekai-style rhythm play for any Sonolus server.<br>Made for iPad.</p>
+      <button id="demo" class="demo-tile">
+        <span class="demo-art"></span>
+        <span class="demo-txt"><small>NO SERVER NEEDED</small><b>Play the demo song</b><em>Neon Crossing · Lv 12</em></span>
+        <span class="demo-go">▶</span>
+      </button>
     </div>
-    <div class="panel connect">
-      <label for="addr">Server address</label>
-      <div class="row">
-        <input id="addr" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="untitledcharts.com">
+    <div class="servers">
+      <h2><span>Servers</span></h2>
+      <div id="server-tiles" class="tiles"></div>
+      <div class="addbox">
+        <input id="addr" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste a Sonolus server address or share link">
         <button id="go" class="btn primary">Connect</button>
       </div>
-      <div class="picks">
-        <span class="picks-label">Servers</span>
-        <button class="chip" data-addr="https://untitledcharts.com">UntitledCharts · Sekai charts</button>
-        <button class="chip" data-addr="https://ohdam.vercel.app">The's Server</button>
-      </div>
-      <div id="recent" class="picks"></div>
       <p id="home-err" class="err"></p>
     </div>
-    <div class="home-actions">
-      <button id="demo" class="btn big">▶ Play the demo song</button>
-      <button id="open-settings" class="btn ghost">Settings</button>
+  </div>
+  <button id="open-settings" class="corner-btn" aria-label="Settings">⚙</button>
+  <p class="fine">Plays Project Sekai-style charts (pjsekai, Next SEKAI, Next RUSH). Add to Home Screen for full screen. Not affiliated with SEGA, Colorful Palette or Sonolus.</p>
+</section>
+
+<!-- SONG SELECT -->
+<section id="select" class="screen">
+  <header class="topbar">
+    <button class="pill back" id="sel-back">‹</button>
+    <div class="srv"><b id="srv-title">Server</b><small id="srv-addr"></small></div>
+    <form id="search" class="search"><input id="q" type="search" placeholder="Search title, artist, charter"><button class="pill" aria-label="Search">⌕</button></form>
+    <button class="pill" id="sel-settings" aria-label="Settings">⚙</button>
+  </header>
+  <div class="select">
+    <div class="list-col">
+      <div id="filters" class="filters hidden">
+        <button class="tab on" data-f="rec">★ Picks</button>
+        <button class="tab" data-f="trend">Trending</button>
+        <button class="tab" data-f="liked">Most liked</button>
+        <button class="tab" data-f="new">New</button>
+        <button class="tab" data-f="all">All</button>
+      </div>
+      <div id="list" class="list"></div>
     </div>
-    <p class="fine">Paste any Sonolus server address or share link. Project Sekai-style charts (pjsekai, Next SEKAI and Next RUSH engines) are supported.<br>For full screen on iPad: Share → <b>Add to Home Screen</b>.</p>
-  </div>
-</section>
-
-<!-- BROWSE -->
-<section id="browse" class="screen">
-  <header class="bar">
-    <button class="btn ghost back" data-back="home">‹ Servers</button>
-    <div class="bar-title"><b id="srv-title">Server</b><small id="srv-addr"></small></div>
-    <form id="search" class="search"><input id="q" type="search" placeholder="Search songs, artists, charters"><button class="btn">Search</button></form>
-  </header>
-  <div id="filters" class="filters hidden">
-    <button class="chip on" data-f="rec">★ Recommended</button>
-    <button class="chip" data-f="trend">Trending</button>
-    <button class="chip" data-f="liked">Most liked</button>
-    <button class="chip" data-f="new">Newest</button>
-    <button class="chip" data-f="all">Everything</button>
-  </div>
-  <p id="srv-desc" class="srv-desc"></p>
-  <div id="grid" class="grid"></div>
-  <div class="pager">
-    <button id="prev" class="btn ghost">‹ Prev</button>
-    <span id="pageinfo"></span>
-    <button id="next" class="btn ghost">Next ›</button>
-  </div>
-</section>
-
-<!-- DETAIL -->
-<section id="detail" class="screen">
-  <header class="bar">
-    <button class="btn ghost back" data-back="browse">‹ Songs</button>
-  </header>
-  <div class="detail-wrap">
-    <div class="jacket"><img id="d-cover" alt=""><span id="d-rating" class="lv"></span></div>
-    <div class="d-info">
-      <h1 id="d-title"></h1>
-      <p id="d-artists" class="artists"></p>
-      <p class="meta"><span>Charter</span> <b id="d-author"></b></p>
-      <p class="meta"><span>Engine</span> <b id="d-engine"></b></p>
-      <div id="d-tags" class="tags"></div>
-      <div class="d-actions">
-        <button id="play" class="btn big primary">PLAY</button>
-        <button id="watch" class="btn big ghost">Watch auto</button>
+    <div class="preview" id="preview">
+      <div class="pv-jacket"><div class="pv-disc"></div><img id="pv-cover" alt=""><span id="pv-lv" class="lvpill"></span></div>
+      <div class="pv-info">
+        <h1 id="pv-title">Pick a song</h1>
+        <p id="pv-artists" class="artists"></p>
+        <div class="pv-meta">
+          <span><small>CHARTER</small><b id="pv-author">—</b></span>
+          <span><small>ENGINE</small><b id="pv-engine">—</b></span>
+        </div>
+        <div id="pv-tags" class="tags"></div>
+        <div class="pv-actions">
+          <button id="play" class="btn primary live">LIVE <small>START</small></button>
+          <button id="watch" class="btn ghost">AUTO</button>
+        </div>
+        <label class="speed">NOTE SPEED <b id="spd-v"></b><input id="spd" type="range" min="1" max="12" step="0.5"></label>
+        <p id="d-status" class="status"></p>
       </div>
-      <div class="quick">
-        <label>Note speed <b id="spd-v"></b><input id="spd" type="range" min="1" max="12" step="0.5"></label>
-      </div>
-      <p id="d-status" class="status"></p>
     </div>
   </div>
 </section>
@@ -101,54 +90,66 @@
   <canvas id="cv"></canvas>
   <button id="pause" class="pausebtn" aria-label="Pause"><i></i><i></i></button>
   <div id="g-title" class="g-title"></div>
+  <div id="intro" class="intro hidden">
+    <div class="intro-card">
+      <img id="in-cover" alt="">
+      <div><span id="in-lv" class="lvpill"></span><h2 id="in-title"></h2><p id="in-artists"></p><p id="in-author" class="by"></p></div>
+    </div>
+  </div>
   <div id="pausemenu" class="overlay hidden">
-    <div class="panel menu">
-      <h2>Paused</h2>
-      <button id="resume" class="btn big primary">Resume</button>
-      <button id="retry" class="btn big ghost">Retry</button>
-      <button id="quit" class="btn big ghost">Quit</button>
+    <div class="modal">
+      <h2>PAUSE</h2>
+      <button id="resume" class="btn primary">Resume</button>
+      <button id="retry" class="btn ghost">Retry</button>
+      <button id="quit" class="btn ghost">Quit</button>
     </div>
   </div>
 </section>
 
 <!-- RESULT -->
 <section id="result" class="screen">
-  <div class="result-wrap">
-    <div class="r-head">
-      <img id="r-cover" alt="">
-      <div>
-        <p class="r-label" id="r-mode">LIVE RESULT</p>
-        <h1 id="r-title"></h1>
-        <div id="r-badge" class="badge"></div>
+  <header class="r-top">
+    <img id="r-cover" alt="">
+    <div><span id="r-lv" class="lvpill"></span><b id="r-title"></b></div>
+    <span id="r-mode" class="r-mode">LIVE RESULT</span>
+  </header>
+  <div class="r-body">
+    <div class="r-left">
+      <div class="r-scorebox">
+        <small>SCORE</small>
+        <b id="r-score">0</b>
+        <div class="r-bar"><i id="r-barfill"></i><em style="left:50%">C</em><em style="left:70%">B</em><em style="left:85%">A</em><em style="left:95%">S</em></div>
+      </div>
+      <table class="r-table">
+        <tr class="perfect"><th>PERFECT</th><td id="r-p"></td><th class="c">MAX COMBO</th><td id="r-c"></td></tr>
+        <tr class="great"><th>GREAT</th><td id="r-gr"></td><th class="c">FAST</th><td id="r-fast"></td></tr>
+        <tr class="good"><th>GOOD</th><td id="r-go"></td><th class="c">SLOW</th><td id="r-slow"></td></tr>
+        <tr class="bad"><th>BAD</th><td id="r-b"></td><th class="c">LIFE</th><td id="r-life"></td></tr>
+        <tr class="miss"><th>MISS</th><td id="r-m"></td><th class="c">NOTES</th><td id="r-n"></td></tr>
+      </table>
+      <div class="r-actions">
+        <button id="r-retry" class="btn primary">Retry</button>
+        <button id="r-back" class="btn ghost">Song select</button>
       </div>
     </div>
-    <div class="r-score"><span>SCORE</span><b id="r-score"></b><em id="r-rank"></em></div>
-    <div class="r-grid">
-      <div class="j perfect"><span>PERFECT</span><b id="r-p"></b></div>
-      <div class="j great"><span>GREAT</span><b id="r-gr"></b></div>
-      <div class="j good"><span>GOOD</span><b id="r-go"></b></div>
-      <div class="j bad"><span>BAD</span><b id="r-b"></b></div>
-      <div class="j miss"><span>MISS</span><b id="r-m"></b></div>
-      <div class="j combo"><span>MAX COMBO</span><b id="r-c"></b></div>
-      <div class="j el"><span>FAST / SLOW</span><b id="r-el"></b></div>
-    </div>
-    <div class="r-actions">
-      <button id="r-retry" class="btn big primary">Retry</button>
-      <button id="r-back" class="btn big ghost">Back to songs</button>
+    <div class="r-right">
+      <div class="r-rank" id="r-rank">S</div>
+      <div class="r-art"><img id="r-art" alt=""><div id="r-badge" class="badge"></div></div>
     </div>
   </div>
 </section>
 
 <!-- SETTINGS -->
 <div id="settings" class="overlay hidden">
-  <div class="panel menu settings">
-    <h2>Settings</h2>
+  <div class="modal settings">
+    <h2>SETTINGS</h2>
     <label>Note speed <b id="s-spd-v"></b><input id="s-spd" type="range" min="1" max="12" step="0.5"></label>
     <label>Timing offset <b id="s-off-v"></b><input id="s-off" type="range" min="-200" max="200" step="5"></label>
-    <p class="hint">Notes feel early? Move the offset right. Using Bluetooth headphones? Try +150 ms or more.</p>
-    <label class="toggle"><input id="s-sfx" type="checkbox"> Hit sounds</label>
-    <label class="toggle"><input id="s-dim" type="checkbox"> Dark background</label>
-    <button id="s-close" class="btn big primary">Done</button>
+    <p class="hint">Notes feel early? Slide right. Bluetooth headphones usually need about +150 ms.</p>
+    <label class="toggle"><input id="s-sfx" type="checkbox"><span>Hit sounds</span></label>
+    <label class="toggle"><input id="s-prev" type="checkbox"><span>Song previews in song select</span></label>
+    <label class="toggle"><input id="s-dim" type="checkbox"><span>Dim the background while playing</span></label>
+    <button id="s-close" class="btn primary">Done</button>
   </div>
 </div>
 

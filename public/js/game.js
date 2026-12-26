@@ -300,7 +300,8 @@ export class Game {
     this.draw(t);
     if (!this.ended && !this.paused && t > this.songLen && this.head >= this.chart.notes.length) {
       this.ended = true;
-      setTimeout(() => this.opts.onEnd && this.opts.onEnd(this.result()), 900);
+      this.endAt = performance.now();
+      setTimeout(() => this.opts.onEnd && this.opts.onEnd(this.result()), 2300);
     }
   }
 
@@ -467,6 +468,40 @@ export class Game {
       g.moveTo(this.xAt(l.lane, s), y);
       g.lineTo(this.xAt(r.lane, s), y);
       g.stroke();
+    }
+  }
+
+  drawFinish(now, sc, font) {
+    const g = this.g, r = this.result();
+    const label = this.auto ? 'AUTO PLAY' : r.ap ? 'ALL PERFECT!' : r.fc ? 'FULL COMBO!' : 'CLEAR!';
+    const age = (now - this.endAt) / 1000;
+    const k = Math.min(1, age / 0.35), e = 1 - Math.pow(1 - k, 3);
+    const y = this.H * 0.42;
+    g.save();
+    // light band
+    g.globalAlpha = Math.min(1, age * 3);
+    const bh = 90 * sc;
+    const bg = g.createLinearGradient(0, y - bh, 0, y + bh);
+    bg.addColorStop(0, 'rgba(255,255,255,0)'); bg.addColorStop(0.5, 'rgba(255,255,255,0.22)'); bg.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = bg;
+    g.fillRect(0, y - bh, this.W * e, bh * 2);
+    g.translate(this.cx, y + 22 * sc);
+    const s = 1.6 - 0.6 * e;
+    g.scale(s, s);
+    g.textAlign = 'center';
+    g.font = font(900, 64);
+    const gr = g.createLinearGradient(-260 * sc, -50 * sc, 260 * sc, 0);
+    if (r.ap && !this.auto) { gr.addColorStop(0, '#fff6c8'); gr.addColorStop(0.35, '#ffc531'); gr.addColorStop(0.65, '#ff8fd0'); gr.addColorStop(1, '#9fd8ff'); }
+    else { gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.5, '#ffd6f2'); gr.addColorStop(1, '#c9b8ff'); }
+    g.lineWidth = 8 * sc;
+    g.strokeStyle = 'rgba(40,20,100,0.55)';
+    g.strokeText(label, 0, 0);
+    g.fillStyle = gr;
+    g.fillText(label, 0, 0);
+    g.restore();
+    // sparkles
+    if (age < 1.6 && Math.random() < 0.6) {
+      this.effects.push({ lane: (Math.random() - 0.5) * 12, size: 0.3, at: now, kind: 'spark', crit: r.ap, vx: (Math.random() - 0.5) * 3 });
     }
   }
 
@@ -744,6 +779,7 @@ export class Game {
     g.fillStyle = this.life > 300 ? '#7cf5a0' : '#ff7a8a';
     g.fillRect(lx, ly + 10 * sc, lw * this.life / 1000, 8 * sc);
 
+    if (this.endAt) this.drawFinish(now, sc, font);
     if (t < -0.2) {
       g.textAlign = 'center';
       g.fillStyle = `rgba(255,255,255,${Math.min(1, -t)})`;
