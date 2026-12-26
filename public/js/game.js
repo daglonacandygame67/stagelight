@@ -36,7 +36,7 @@ const MAX_WIN = f(8.5);
 const APPROACH_SCALE = Math.pow(1.06, -45); // travel of a note when it spawns
 const LANE_T = 47 / 850, LANE_B = 1176 / 850; // stage top/bottom, in travel units
 const NOTE_H = 75 / 850 / 2;                   // half note thickness, in travel units
-const NOTE_T = NOTE_H * 1.8;                   // drawn note thickness (thicker than stock for readability)
+const NOTE_T = NOTE_H * 1.15;                  // drawn note thickness (thicker than stock for readability)
 export function preemptTime(speed) {
   const u = (speed - 12) / (1 - 12);
   return 0.35 + (4 - 0.35) * Math.pow(Math.max(0, u), 1.31);
@@ -522,46 +522,49 @@ export class Game {
     }
   }
 
-  // A Sekai-style note: perspective slab, bright rim, glowing end caps.
+  // Sekai/Sonolus-style note: flat slab, white rim, darker end pieces, light centre stripe.
   noteBar(lane, size, s, col, alpha = 1, slim = false) {
     const g = this.g;
     const hh = NOTE_T * (slim ? 0.6 : 1);
     const st = s * (1 - hh), sb = s * (1 + hh);
-    const l0 = lane - size + 0.05, l1 = lane + size - 0.05;
-    const yt = this.yAt(st), yb = this.yAt(sb);
+    const l0 = lane - size + 0.06, l1 = lane + size - 0.06;
+    const yt = this.yAt(st), yb = this.yAt(sb), h = yb - yt;
     const xtl = this.xAt(l0, st), xtr = this.xAt(l1, st), xbl = this.xAt(l0, sb), xbr = this.xAt(l1, sb);
-    const r = Math.min((yb - yt) * 0.32, (xbr - xbl) / 4);
+    const r = Math.min(h * 0.45, (xbr - xbl) / 4);
+    const shape = (inset = 0) => {
+      const a = yt + inset, b = yb - inset, tl = xtl + inset, tr = xtr - inset, bl = xbl + inset, br = xbr - inset;
+      const rr = Math.max(0, r - inset);
+      g.beginPath();
+      g.moveTo(tl + rr, a); g.lineTo(tr - rr, a);
+      g.quadraticCurveTo(tr, a, (tr + br) / 2, (a + b) / 2);
+      g.quadraticCurveTo(br, b, br - rr, b);
+      g.lineTo(bl + rr, b);
+      g.quadraticCurveTo(bl, b, (tl + bl) / 2, (a + b) / 2);
+      g.quadraticCurveTo(tl, a, tl + rr, a);
+      g.closePath();
+    };
     g.globalAlpha = alpha;
+    // white rim
+    shape(); g.fillStyle = '#ffffff'; g.fill();
+    // coloured body
+    const rim = Math.max(1.2, h * 0.13);
+    shape(rim);
     const grd = g.createLinearGradient(0, yt, 0, yb);
-    grd.addColorStop(0, col[0]);
-    grd.addColorStop(0.45, col[1]);
-    grd.addColorStop(1, col[2]);
-    g.fillStyle = grd;
-    g.beginPath();
-    g.moveTo(xtl + r, yt);
-    g.lineTo(xtr - r, yt);
-    g.quadraticCurveTo(xtr, yt, (xtr + xbr) / 2, (yt + yb) / 2);
-    g.quadraticCurveTo(xbr, yb, xbr - r, yb);
-    g.lineTo(xbl + r, yb);
-    g.quadraticCurveTo(xbl, yb, (xtl + xbl) / 2, (yt + yb) / 2);
-    g.quadraticCurveTo(xtl, yt, xtl + r, yt);
-    g.closePath();
-    g.fill();
-    g.save();
-    g.clip();
-    const ym = (yt + yb) / 2;
-    g.fillStyle = 'rgba(255,255,255,0.9)';
-    const capW = Math.min((xbr - xbl) * 0.18, this.lu * 0.35 * s);
-    g.fillRect(xbl + capW, ym - (yb - yt) * 0.09, Math.max(0, xbr - xbl - capW * 2), (yb - yt) * 0.18);
-    // bright end caps
-    g.globalCompositeOperation = 'lighter';
-    g.fillStyle = 'rgba(255,255,255,0.55)';
-    g.fillRect(xbl + r * 0.3, yt + (yb - yt) * 0.2, capW * 0.6, (yb - yt) * 0.6);
-    g.fillRect(xbr - r * 0.3 - capW * 0.6, yt + (yb - yt) * 0.2, capW * 0.6, (yb - yt) * 0.6);
+    grd.addColorStop(0, col[0]); grd.addColorStop(0.5, col[1]); grd.addColorStop(1, col[2]);
+    g.fillStyle = grd; g.fill();
+    g.save(); g.clip();
+    const w = xbr - xbl, cap = Math.min(w * 0.16, this.lu * 0.42 * s);
+    // darker end pieces with a white seam
+    g.fillStyle = 'rgba(0,0,40,0.22)';
+    g.fillRect(xbl - 2, yt, cap + 2, h); g.fillRect(xbr - cap, yt, cap + 2, h);
+    g.fillStyle = 'rgba(255,255,255,0.85)';
+    const seam = Math.max(1, h * 0.08);
+    g.fillRect(xbl + cap - seam / 2, yt + h * 0.22, seam, h * 0.56);
+    g.fillRect(xbr - cap - seam / 2, yt + h * 0.22, seam, h * 0.56);
+    // centre stripe
+    g.fillStyle = 'rgba(255,255,255,0.75)';
+    g.fillRect(xbl + cap + seam * 2, yt + h * 0.42, Math.max(0, w - (cap + seam * 2) * 2), Math.max(1, h * 0.16));
     g.restore();
-    g.strokeStyle = 'rgba(255,255,255,0.95)';
-    g.lineWidth = Math.max(1, 2 * s);
-    g.stroke();
     g.globalAlpha = 1;
   }
 
