@@ -36,6 +36,7 @@ const MAX_WIN = f(8.5);
 const APPROACH_SCALE = Math.pow(1.06, -45); // travel of a note when it spawns
 const LANE_T = 47 / 850, LANE_B = 1176 / 850; // stage top/bottom, in travel units
 const NOTE_H = 75 / 850 / 2;                   // half note thickness, in travel units
+const NOTE_T = NOTE_H * 1.55;                  // drawn note thickness (thicker than stock for readability)
 export function preemptTime(speed) {
   const u = (speed - 12) / (1 - 12);
   return 0.35 + (4 - 0.35) * Math.pow(Math.max(0, u), 1.31);
@@ -49,6 +50,7 @@ export class Game {
     this.sound = sound;
     this.opts = opts;
     this.auto = !!opts.auto;
+    this.zoom = opts.zoom || 1.3;
     this.preempt = preemptTime(opts.speed);
     this.offset = (opts.offset || 0) / 1000;
     this.pointers = new Map();
@@ -81,11 +83,14 @@ export class Game {
     this.W = W; this.H = H;
     this.cx = W / 2;
     // vanishing point (travel 0) and judgement line (travel 1)
-    this.yV = H * 0.175;
-    this.yJ = H * 0.67;
-    const depth = this.yJ - this.yV;
+    // zoom scales the stage around the judgement line (1 = stock Sekai framing)
+    const z = this.zoom;
+    this.yJ = H * (0.67 + 0.1 * (z - 1));
+    const base = H * 0.495;
+    const depth = base * z;
+    this.yV = this.yJ - depth;
     // half stage width at the judgement line: Sekai ratio, but fill wide screens like the real game
-    const halfW = Math.min(W * 0.4, Math.max(depth * 0.836, W * 0.36));
+    const halfW = Math.min(W * 0.49, z * Math.min(W * 0.4, Math.max(base * 0.836, W * 0.36)));
     this.lu = halfW / 6;               // px per lane unit at the judgement line
     this.unit = this.lu;               // used for effect sizes
     this.depth = depth;
@@ -508,7 +513,7 @@ export class Game {
   // A Sekai-style note: perspective slab, bright rim, glowing end caps.
   noteBar(lane, size, s, col, alpha = 1, slim = false) {
     const g = this.g;
-    const hh = NOTE_H * (slim ? 0.6 : 1);
+    const hh = NOTE_T * (slim ? 0.6 : 1);
     const st = s * (1 - hh), sb = s * (1 + hh);
     const l0 = lane - size + 0.05, l1 = lane + size - 0.05;
     const yt = this.yAt(st), yb = this.yAt(sb);
@@ -550,7 +555,7 @@ export class Game {
 
   // Stacked chevrons above flick notes, leaning with the flick direction.
   arrow(n, s) {
-    const g = this.g, y = this.yAt(s * (1 - NOTE_H)), x = this.xAt(n.lane, s);
+    const g = this.g, y = this.yAt(s * (1 - NOTE_T)), x = this.xAt(n.lane, s);
     const up = n.dir < 3;
     const lean = n.dir === 1 || n.dir === 4 ? -1 : n.dir === 2 || n.dir === 5 ? 1 : 0;
     const w = this.lu * s * Math.min(2.4, 0.9 + n.size * 0.35);

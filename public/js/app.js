@@ -11,13 +11,15 @@ const sound = new Sound();
 
 // ---------- settings ----------
 const SKEY = 'stagelight.settings';
-const settings = Object.assign({ speed: 10, offset: 0, sfx: true, dim: false, previews: true }, JSON.parse(localStorage.getItem(SKEY) || '{}'));
+const settings = Object.assign({ speed: 10, offset: 0, sfx: true, dim: false, previews: true, zoom: 1.3 }, JSON.parse(localStorage.getItem(SKEY) || '{}'));
 const saveSettings = () => localStorage.setItem(SKEY, JSON.stringify(settings));
 function syncSettingsUI() {
   $('spd').value = $('s-spd').value = settings.speed;
   $('spd-v').textContent = $('s-spd-v').textContent = Number(settings.speed).toFixed(1);
   $('s-off').value = settings.offset;
   $('s-off-v').textContent = (settings.offset > 0 ? '+' : '') + settings.offset + ' ms';
+  $('s-zoom').value = settings.zoom;
+  $('s-zoom-v').textContent = Math.round(settings.zoom * 100) + '%';
   $('s-sfx').checked = settings.sfx;
   $('s-dim').checked = settings.dim;
   $('s-prev').checked = settings.previews;
@@ -25,6 +27,7 @@ function syncSettingsUI() {
 }
 for (const id of ['spd', 's-spd']) $(id).addEventListener('input', e => { settings.speed = +e.target.value; saveSettings(); syncSettingsUI(); });
 $('s-off').addEventListener('input', e => { settings.offset = +e.target.value; saveSettings(); syncSettingsUI(); });
+$('s-zoom').addEventListener('input', e => { settings.zoom = +e.target.value; saveSettings(); syncSettingsUI(); if (game) { game.zoom = settings.zoom; game.resize(); } });
 $('s-sfx').addEventListener('change', e => { settings.sfx = e.target.checked; saveSettings(); syncSettingsUI(); });
 $('s-dim').addEventListener('change', e => { settings.dim = e.target.checked; saveSettings(); syncSettingsUI(); });
 $('s-prev').addEventListener('change', e => { settings.previews = e.target.checked; saveSettings(); syncSettingsUI(); if (!settings.previews) stopPreview(); });
@@ -346,7 +349,7 @@ function startGame(chart, track, auto) {
   clearTimeout(startGame.t);
   startGame.t = setTimeout(() => intro.classList.add('hidden'), 2500);
   game = new Game($('cv'), chart, sound, track, {
-    auto, speed: settings.speed, offset: settings.offset,
+    auto, speed: settings.speed, offset: settings.offset, zoom: settings.zoom,
     onEnd: r => showResult(r),
   });
   game.start();
